@@ -1,6 +1,6 @@
 <!--
   [INPUT]: 依赖 build_player.py 注入的 48kHz 环绕防重采样边沿无损 FLAC 占位标签，无任何外部 CDN 或界面控件
-  [OUTPUT]: 纯粹无杂物、适度留白构图与 缓慢摆动视角的极简三维数学曲线空间（三维周期螺旋 + 动态正态分布 P95 临界切点耦合 + 前 5% 金色逃逸轨线），打开即自动无缝循环播放 48kHz 无损母带
+  [OUTPUT]: 纯粹无杂物、适度留白构图与 连续环绕视角的极简三维数学曲线空间（三维周期螺旋 + 动态正态分布 P95 临界切点耦合 + 前 5% 金色逃逸轨线），打开即自动无缝循环播放 48kHz 无损母带
   [POS]: synth/ 模块的极致极简三维环绕视觉与零交互自动播放模板，页面除曲线本身外不含任何文字、网格、按钮或浮层
   [PROTOCOL]: Update this header on change, then check GEMINI.md
 -->
@@ -157,23 +157,28 @@
 
     function onSilentUnlock() {
       if (ctx && ctx.state === "suspended") {
-        try { ctx.resume(); } catch (_) {}
+        ctx.resume().catch(() => {});
       }
       tryStartPlayback();
     }
     function disarmUnlock() {
       window.removeEventListener("pointerdown", onSilentUnlock);
       window.removeEventListener("keydown", onSilentUnlock);
-      window.removeEventListener("touchstart", onSilentUnlock);
+      window.removeEventListener("pointerup", onSilentUnlock);
     }
     window.addEventListener("pointerdown", onSilentUnlock, { passive: true });
     window.addEventListener("keydown", onSilentUnlock, { passive: true });
-    window.addEventListener("touchstart", onSilentUnlock, { passive: true });
+    window.addEventListener("pointerup", onSilentUnlock, { passive: true });
+    function resumeWhenVisible() {
+      if (!document.hidden && !isStarted) onSilentUnlock();
+    }
+    document.addEventListener("visibilitychange", resumeWhenVisible);
+    window.addEventListener("pageshow", resumeWhenVisible);
     // 打开页面即刻尝试自动解码与自动播放
     tryStartPlayback();
 
     // =========================================================================
-    // 2. 纯粹三维环绕曲线引擎（舒展构图 · 缓慢摆动视角 · 零文字/网格/按钮）
+    // 2. 纯粹三维环绕曲线引擎（舒展构图 · 连续环绕视角 · 零文字/网格/按钮）
     //    - 相机每 80.000s 完整平滑环绕 2 圈（与音乐严丝合缝闭环），配合轻微俯仰呼吸
     //    - 按相机空间深度 rz 做前后两遍分层渲染，螺旋真实环绕正态分布断面穿梭
     // =========================================================================
@@ -217,7 +222,8 @@
     let resizeT = null;
     window.addEventListener("resize", () => { clearTimeout(resizeT); resizeT = setTimeout(resize, 120); });
 
-    let visTimer = null, fallbackTime = 0;
+    let visTimer = null;
+    const orbitStartTime = performance.now();
 
     function drawHelixPass(pts, segs, drawFar) {
       // 一条连续笔画覆盖相邻线段，防止透明端点叠成细碎亮斑。
@@ -258,6 +264,7 @@
       if (document.hidden) return;
 
       const dur = (playMode === "webaudio" && audioBuffer && !isPadded) ? audioBuffer.duration : EXACT_LOOP_DUR;
+      const orbitSeconds = (performance.now() - orbitStartTime) / 1000;
       let elapsed, energy = 0;
       if (isStarted && playMode === "webaudio" && ctx && ctx.state === "running") {
         elapsed = (ctx.currentTime - startCtxTime) % dur;
@@ -267,8 +274,7 @@
         elapsed = decks[activeDeck].currentTime || 0;
         energy = 0.24 * Math.exp(-4 * ((elapsed * 96 / 60) % 1));
       } else {
-        fallbackTime = (fallbackTime + 0.042) % dur;
-        elapsed = fallbackTime;
+        elapsed = orbitSeconds % dur;
       }
 
       const loopFrac = elapsed / dur;
@@ -278,8 +284,9 @@
       const mu = cycleHeight(phi);
       const sigma = (E - mu) / Z95; // P95(t) = μ(t) + 1.64485·σ(t) ≡ E
 
-      const yaw = 0.22 + 0.52 * Math.sin(loopFrac * Math.PI * 2);
-      const pitch = 0.24 + 0.095 * Math.sin(loopFrac * Math.PI * 4);
+      const orbitAngle = (orbitSeconds % 40) * (2 * Math.PI / 40);
+      const yaw = 0.22 + orbitAngle;
+      const pitch = 0.24 + 0.095 * Math.sin(orbitAngle);
       const cy = Math.cos(yaw), sy = Math.sin(yaw);
       const cp = Math.cos(pitch), sp = Math.sin(pitch);
       c2d.setTransform(dpr, 0, 0, dpr, 0, 0);
