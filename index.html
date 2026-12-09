@@ -1,6 +1,6 @@
 <!--
   [INPUT]: 依赖 build_player.py 注入的 48kHz 环绕防重采样边沿无损 FLAC 占位标签，无任何外部 CDN 或界面控件
-  [OUTPUT]: 纯粹无杂物、适度留白构图与 360° 缓慢环绕视角的极简三维数学曲线空间（三维周期螺旋 + 动态正态分布 P95 临界切点耦合 + 前 5% 金色逃逸轨线），打开即自动无缝循环播放 48kHz 无损母带
+  [OUTPUT]: 纯粹无杂物、适度留白构图与 缓慢摆动视角的极简三维数学曲线空间（三维周期螺旋 + 动态正态分布 P95 临界切点耦合 + 前 5% 金色逃逸轨线），打开即自动无缝循环播放 48kHz 无损母带
   [POS]: synth/ 模块的极致极简三维环绕视觉与零交互自动播放模板，页面除曲线本身外不含任何文字、网格、按钮或浮层
   [PROTOCOL]: Update this header on change, then check GEMINI.md
 -->
@@ -12,7 +12,7 @@
   <title>Cycle · P95</title>
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
-    html, body { width: 100%; height: 100%; overflow: hidden; background: #07090f; }
+    html, body { width: 100%; height: 100%; overflow: hidden; background: radial-gradient(ellipse at 50% 50%, #192838 0%, #101d2b 53%, #0a131e 100%); }
     #scene { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
   </style>
 </head>
@@ -173,17 +173,28 @@
     tryStartPlayback();
 
     // =========================================================================
-    // 2. 纯粹三维环绕曲线引擎（舒展构图 · 360° 平滑环绕视角 · 零文字/网格/按钮）
+    // 2. 纯粹三维环绕曲线引擎（舒展构图 · 缓慢摆动视角 · 零文字/网格/按钮）
     //    - 相机每 80.000s 完整平滑环绕 2 圈（与音乐严丝合缝闭环），配合轻微俯仰呼吸
     //    - 按相机空间深度 rz 做前后两遍分层渲染，螺旋真实环绕正态分布断面穿梭
     // =========================================================================
     const canvas = document.getElementById("scene");
-    const c2d = canvas.getContext("2d", { alpha: false });
+    const c2d = canvas.getContext("2d");
     let vw = 1280, vh = 720, dpr = 1;
 
     // 19 枚 95% 银蓝质点随三维螺旋起伏，对照上方唯一 1 枚暖金质点匀速超越周期
     const CROWD = Array.from({ length: 19 }, (_, i) => -4.8 + (i / 18) * 9.6);
     function normalPdf(z) { return 0.39894228 * Math.exp(-0.5 * z * z); }
+
+    // 整数倍谐波共享同一周期，轨迹、粒子与分布均值使用同一个相位。
+    function cycleHeight(t) {
+      return 0.76 * Math.sin(t) + 0.31 * Math.sin(2 * t + 0.78)
+        + 0.14 * Math.sin(3 * t - 0.52);
+    }
+
+    function cycleDepth(t) {
+      return 0.91 * Math.cos(t) - 0.39 * Math.cos(2 * t + 0.34)
+        + 0.22 * Math.sin(3 * t);
+    }
 
     function project3D(x, y, z, ox, oy, scale, cy, sy, cp, sp) {
       const rx = x * cy - z * sy;
@@ -195,8 +206,8 @@
     }
 
     function resize() {
-      vw = Math.max(360, window.innerWidth);
-      vh = Math.max(300, window.innerHeight);
+      vw = Math.max(1, canvas.clientWidth);
+      vh = Math.max(1, canvas.clientHeight);
       dpr = Math.min(window.devicePixelRatio || 1, 1.5);
       canvas.width = Math.floor(vw * dpr);
       canvas.height = Math.floor(vh * dpr);
@@ -252,23 +263,18 @@
       const phi = loopFrac * CYCLES_PER_LOOP * Math.PI * 2;
       const A = 1.0;
       const E = 1.24 * A;          // P95 严格恒等逃逸临界上界
-      const mu = A * Math.sin(phi);
+      const mu = cycleHeight(phi);
       const sigma = (E - mu) / Z95; // P95(t) = μ(t) + 1.64485·σ(t) ≡ E
 
-      // 360° 环绕运镜（每 80.000s 精确环绕 2 圈，搭配柔和俯仰起伏，无任何接缝跳变）
-      const yaw = 0.36 + loopFrac * Math.PI * 4;
-      const pitch = 0.24 + 0.14 * Math.sin(loopFrac * Math.PI * 4);
+      const yaw = 0.22 + 0.52 * Math.sin(loopFrac * Math.PI * 2);
+      const pitch = 0.24 + 0.095 * Math.sin(loopFrac * Math.PI * 4);
       const cy = Math.cos(yaw), sy = Math.sin(yaw);
       const cp = Math.cos(pitch), sp = Math.sin(pitch);
-
-      // 纯粹哑光深空黑底（零文字、零网格、零装饰）
-      c2d.fillStyle = "#07090f";
-      c2d.fillRect(0, 0, vw, vh);
-
-      // 统一三维等比缩放：留出充裕呼吸留白，360° 环绕任意角度均完整优雅入画
-      const ox = vw * 0.50;
-      const oy = vh * 0.54;
-      const scale = Math.min(vw * 0.066, vh * 0.145);
+      c2d.clearRect(0, 0, vw, vh);
+      c2d.lineCap = "round";
+      const ox = vw * 0.49;
+      const oy = vh * 0.50;
+      const scale = Math.min(vw * 0.081, vh * 0.14);
 
       // 1. 三维中心历史周期轴（极细隐线）
       const axL = project3D(-5.4, 0, 0, ox, oy, scale, cy, sy, cp, sp);
@@ -278,32 +284,21 @@
       c2d.beginPath(); c2d.moveTo(axL.px, axL.py); c2d.lineTo(axR.px, axR.py); c2d.stroke();
 
       // 预计算三维无限螺旋主曲线 r(u) = (u, A sin(ωu+φ), A cos(ωu+φ))
-      const uMin = -5.2, uMax = 5.2, segs = 220, omega = 1.48;
+      const uMin = -5.2, uMax = 5.2, segs = 360, omega = 1.48;
       const pts = new Array(segs + 1);
       for (let i = 0; i <= segs; i++) {
         const u = uMin + (i / segs) * (uMax - uMin);
         const ang = omega * u + phi;
-        const p = project3D(u, A * Math.sin(ang), A * Math.cos(ang), ox, oy, scale, cy, sy, cp, sp);
+        const p = project3D(u, cycleHeight(ang), cycleDepth(ang), ox, oy, scale, cy, sy, cp, sp);
         pts[i] = { px: p.px, py: p.py, persp: p.persp, rz: p.rz, u };
       }
-
-      // 底部淡雅水平面投影曲线（强化环绕时的三维空间参照）
-      c2d.strokeStyle = "rgba(138, 166, 210, 0.08)";
-      c2d.lineWidth = 1.0;
-      c2d.beginPath();
-      for (let i = 0; i <= segs; i += 2) {
-        const u = pts[i].u;
-        const p = project3D(u, -A * 1.38, A * Math.cos(omega * u + phi), ox, oy, scale, cy, sy, cp, sp);
-        if (i === 0) c2d.moveTo(p.px, p.py); else c2d.lineTo(p.px, p.py);
-      }
-      c2d.stroke();
 
       // 预计算 19 枚困于周期螺旋的 95% 冷银质点
       const crowdPts = new Array(CROWD.length);
       for (let i = 0; i < CROWD.length; i++) {
         const uL = ((CROWD[i] + loopFrac * 10.0 + 5.0) % 10.0) - 5.0;
         const ang = omega * uL + phi;
-        crowdPts[i] = project3D(uL, A * Math.sin(ang) * 0.94, A * Math.cos(ang), ox, oy, scale, cy, sy, cp, sp);
+        crowdPts[i] = project3D(uL, cycleHeight(ang), cycleDepth(ang), ox, oy, scale, cy, sy, cp, sp);
       }
 
       // 【远景层】螺旋后半段与远端 95% 质点
@@ -316,19 +311,19 @@
       c2d.beginPath();
       for (let i = 0; i <= 64; i++) {
         const th = (i / 64) * Math.PI * 2;
-        const p = project3D(0, A * Math.sin(th), A * Math.cos(th), ox, oy, scale, cy, sy, cp, sp);
+        const p = project3D(0, cycleHeight(th), cycleDepth(th), ox, oy, scale, cy, sy, cp, sp);
         if (i === 0) c2d.moveTo(p.px, p.py); else c2d.lineTo(p.px, p.py);
       }
       c2d.stroke();
 
       // 2. 动态正态分布曲线 N(μ(t), σ(t)²) —— 锚定三维中心纵轴 (0, y, 0)，随环绕柔和面朝观察者
-      const yMin = Math.max(-1.85, mu - 2.9 * sigma);
+      const yMin = mu - 4.2 * sigma;
       const yMax = E + Math.min(0.82, Math.max(0.42, 1.35 * sigma));
       const pdfWorld = 2.45 / Math.pow(Math.max(0.28, sigma), 0.56);
       const N = 92;
 
       const topAxis = project3D(0, yMax + 0.08, 0, ox, oy, scale, cy, sy, cp, sp);
-      const botAxis = project3D(0, -A * 1.42, 0, ox, oy, scale, cy, sy, cp, sp);
+      const botAxis = project3D(0, Math.max(-1.9, mu - 1.2 * sigma), 0, ox, oy, scale, cy, sy, cp, sp);
       c2d.strokeStyle = "rgba(200, 218, 244, 0.22)";
       c2d.lineWidth = 1;
       c2d.beginPath(); c2d.moveTo(botAxis.px, botAxis.py); c2d.lineTo(topAxis.px, topAxis.py); c2d.stroke();
@@ -342,7 +337,13 @@
       // (a) 95% 银蓝钟形填充
       const p95Base = axisPt(E);
       const p95Tip = bellPt(E);
-      c2d.fillStyle = "rgba(150, 180, 224, 0.14)";
+      const tail = axisPt(yMin);
+      const crest = axisPt(mu);
+      const veil = c2d.createLinearGradient(0, tail.py, 0, crest.py);
+      veil.addColorStop(0, "rgba(128,174,209,0)");
+      veil.addColorStop(0.65, "rgba(128,174,209,0.035)");
+      veil.addColorStop(1, "rgba(157,193,230,0.16)");
+      c2d.fillStyle = veil;
       c2d.beginPath();
       const pStart = axisPt(yMin);
       c2d.moveTo(pStart.px, pStart.py);
@@ -369,7 +370,11 @@
       c2d.fill();
 
       // (c) 95% 银蓝轮廓线
-      c2d.strokeStyle = "rgba(202, 220, 246, 0.84)";
+      const contour = c2d.createLinearGradient(0, tail.py, 0, crest.py);
+      contour.addColorStop(0, "rgba(167,203,229,0)");
+      contour.addColorStop(0.55, "rgba(167,203,229,0.12)");
+      contour.addColorStop(1, "rgba(202,220,246,0.84)");
+      c2d.strokeStyle = contour;
       c2d.lineWidth = 1.7;
       c2d.beginPath();
       for (let i = 0; i <= N; i++) {
@@ -393,7 +398,7 @@
       c2d.stroke();
 
       // 均值 μ(t) 与当前螺旋相位点牵引虚线
-      const hNow = project3D(0, mu, A * Math.cos(phi), ox, oy, scale, cy, sy, cp, sp);
+      const hNow = project3D(0, mu, cycleDepth(phi), ox, oy, scale, cy, sy, cp, sp);
       const muAxis = axisPt(mu);
       c2d.save();
       c2d.setLineDash([3, 5]);
