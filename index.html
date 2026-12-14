@@ -1,6 +1,6 @@
 <!--
   [INPUT]: 依赖 build_player.py 注入的 48kHz 环绕防重采样边沿无损 FLAC 占位标签，无任何外部 CDN 或界面控件
-  [OUTPUT]: 纯粹无杂物、适度留白构图与 360° 缓慢环绕视角的极简三维数学曲线空间（三维周期螺旋 + 双尾渐隐的动态正态分布 + P95 金色逃逸轨线，环绕推拉并间歇穿行螺旋），打开即自动无缝循环播放 48kHz 无损母带
+  [OUTPUT]: 纯粹无杂物、适度留白构图与 360° 缓慢环绕视角的极简三维数学曲线空间（三维周期螺旋 + 双尾渐隐的动态正态分布 + 与 P95 共线的金色轨迹，环绕推拉并间歇穿行螺旋），打开即自动无缝循环播放 48kHz 无损母带
   [POS]: synth/ 模块的极致极简三维环绕视觉与零交互自动播放模板，页面除曲线本身外不含任何文字、网格、按钮或浮层
   [PROTOCOL]: Update this header on change, then check GEMINI.md
 -->
@@ -342,7 +342,7 @@
       c2d.stroke();
 
       c2d.globalAlpha = 1;
-      // 2. 动态正态分布曲线 N(μ(t), σ(t)²) —— 锚定三维中心纵轴 (0, y, 0)，随环绕柔和面朝观察者
+      // 2. 动态正态分布曲线 N(μ(t), σ(t)²) —— 锚定三维中心纵轴 (0, y, 0)，与金线共用同一个截面
       // 在相机空间给两端留出渐隐的余量，不改变均值、标准差和 P95 的投影。
       const below = (vh * 0.94 - oy) / focal;
       const lowerLimit = -below * distance / (ct + below * st);
@@ -359,9 +359,13 @@
       c2d.lineWidth = 1;
       c2d.beginPath(); c2d.moveTo(botAxis.px, botAxis.py); c2d.lineTo(topAxis.px, topAxis.py); c2d.stroke();
 
+      // 截面随视角转动，保留一定的正面宽度，防止沿螺旋轴穿行时分布压成一条线。
+      const along = sh * 0.86;
+      const side = Math.sqrt(1 - along * along);
+      const section = (u, y) => project(u * (side * ch + along * sh), y, u * (along * ch - side * sh));
       const bellPt = (yv) => {
         const w = normalPdf((yv - mu) / sigma) * pdfWorld;
-        return project(w * ch, yv, -w * sh);
+        return section(w, yv);
       };
       const axisPt = (yv) => project(0, yv, 0);
 
@@ -445,25 +449,15 @@
       c2d.fillStyle = "#c2d8f8";
       c2d.beginPath(); c2d.arc(hNow.px, hNow.py, 3.6 * Math.min(1.5, hNow.persp), 0, 6.283); c2d.fill();
 
-      // 3. P95 水平临界切线 + Top 5% 脱离周期的三维暖金逃逸曲线
-      const escL = project(-5.2, E, 0);
-      // 只绘制相机前方的金线，保留中心截面与 P95 切点。
-      const endU = Math.min(5.2, (distance - 0.2) / Math.max(0.001, -sh * ct));
-      const escR = project(endU, E, 0);
-      c2d.save();
-      c2d.setLineDash([5, 5]);
-      c2d.strokeStyle = "rgba(255, 212, 122, 0.40)";
-      c2d.lineWidth = 1.2;
-      c2d.beginPath(); c2d.moveTo(escL.px, escL.py); c2d.lineTo(escR.px, escR.py); c2d.stroke();
-      c2d.restore();
-
+      // 3. 金线、分位边界和质点共用同一条空间直线。
+      const goldPoint = u => section(u, E);
+      const endU = Math.min(5.2, (distance - 0.2) / Math.max(0.001, -along * ct));
+      const left = goldPoint(-3.8), right = goldPoint(endU);
       c2d.beginPath();
-      for (let i = 0; i <= 96; i++) {
-        const u = -3.8 + (i / 96) * (endU + 3.8);
-        const lift = u < 0 ? E + 0.022 * u : E + 0.11 * Math.pow(u, 1.06);
-        const p = project(u, lift, 0);
-        if (i === 0) c2d.moveTo(p.px, p.py); else c2d.lineTo(p.px, p.py);
-      }
+      c2d.moveTo(left.px, left.py);
+      c2d.lineTo(p95Base.px, p95Base.py);
+      c2d.lineTo(p95Tip.px, p95Tip.py);
+      c2d.lineTo(right.px, right.py);
       c2d.strokeStyle = "rgba(255, 210, 120, 0.20)";
       c2d.lineWidth = 6.0 + energy * 2.6;
       c2d.stroke();
@@ -478,8 +472,7 @@
 
       // 唯一 1 枚暖金质点沿逃逸轨线平稳滑翔，彻底不受下方三维周期裹挟
       const gu = -3.4 + ((loopFrac * 4) % 1) * 8.2;
-      const gy = gu < 0 ? E + 0.022 * gu : E + 0.11 * Math.pow(gu, 1.06);
-      const gp = project(gu, gy, 0);
+      const gp = goldPoint(gu);
       c2d.globalAlpha = smooth(Math.max(0, Math.min(1, gp.depth - 0.2)));
       c2d.fillStyle = "rgba(255, 214, 130, 0.24)";
       c2d.beginPath(); c2d.arc(gp.px, gp.py, (10 + energy * 5) * Math.min(1.45, gp.persp), 0, 6.283); c2d.fill();
