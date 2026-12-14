@@ -1,6 +1,6 @@
 <!--
   [INPUT]: 依赖 build_player.py 注入的 48kHz 环绕防重采样边沿无损 FLAC 占位标签，无任何外部 CDN 或界面控件
-  [OUTPUT]: 纯粹无杂物、适度留白构图与 360° 缓慢环绕视角的极简三维数学曲线空间（三维周期螺旋 + 双尾渐隐的动态正态分布 + P95 金色逃逸轨线，视角缓慢推拉），打开即自动无缝循环播放 48kHz 无损母带
+  [OUTPUT]: 纯粹无杂物、适度留白构图与 360° 缓慢环绕视角的极简三维数学曲线空间（三维周期螺旋 + 双尾渐隐的动态正态分布 + P95 金色逃逸轨线，环绕推拉并间歇穿行螺旋），打开即自动无缝循环播放 48kHz 无损母带
   [POS]: synth/ 模块的极致极简三维环绕视觉与零交互自动播放模板，页面除曲线本身外不含任何文字、网格、按钮或浮层
   [PROTOCOL]: Update this header on change, then check GEMINI.md
 -->
@@ -211,19 +211,21 @@
     function drawHelixPass(pts, segs, drawFar) {
       for (let i = 0; i < segs; i++) {
         const a = pts[i], b = pts[i + 1];
+        if (a.depth <= 0.12 || b.depth <= 0.12) continue;
         const midRz = 0.5 * (a.rz + b.rz);
         if (drawFar ? midRz <= 0 : midRz > 0) continue;
-        const edge = Math.min(1, i / 18, (segs - i) / 18);
+        const edge = Math.min(1, i / 36, (segs - i) / 36);
         const depth = Math.max(0, Math.min(1, (6.0 - midRz) / 12.0));
         c2d.strokeStyle = `rgba(182, 206, 242, ${((0.12 + 0.66 * depth) * edge).toFixed(3)})`;
-        c2d.lineWidth = (1.0 + 1.8 * depth) * Math.min(1.25, a.persp);
-        c2d.beginPath(); c2d.moveTo(a.px, a.py); c2d.lineTo(b.px, b.py); c2d.stroke();
+        c2d.lineWidth = (1.0 + 1.8 * depth) * Math.min(1.7, a.persp);
+        c2d.beginPath(); c2d.moveTo(a.px, a.py); c2d.lineTo(b.px + (b.px - a.px) * 0.03, b.py + (b.py - a.py) * 0.03); c2d.stroke();
       }
     }
 
     function drawCrowdPass(crowdPts, drawFar) {
       for (let i = 0; i < crowdPts.length; i++) {
         const p = crowdPts[i];
+        if (p.depth <= 0.12) continue;
         if (drawFar ? p.rz <= 0 : p.rz > 0) continue;
         const depth = Math.max(0, Math.min(1, (6.0 - p.rz) / 12.0));
         c2d.fillStyle = `rgba(196, 218, 248, ${(0.24 + 0.54 * depth).toFixed(3)})`;
@@ -265,12 +267,33 @@
       c2d.fillStyle = "#07090f";
       c2d.fillRect(0, 0, vw, vh);
 
-      // 统一三维等比缩放：留出充裕呼吸留白，360° 环绕任意角度均完整优雅入画
+      // 保持原始构图中心，近景让螺旋向画面两侧延伸。
       const ox = vw * 0.50;
       const oy = vh * 0.54;
-      // 每圈两次推拉。正侧面展开时推进，转到端面时拉远，为纵向投影留出空间。
-      const zoom = 0.92 + 0.29 * cy * cy;
+      // 每圈朝向螺旋轴线时穿过中心。相机沿轴推进，远处再接回原环绕轨迹。
+      const zoom = 0.92 + 0.66 * cy * cy;
       const scale = Math.min(vw * 0.066, vh * 0.118) * zoom;
+      const smooth = t => t * t * (3 - 2 * t);
+      const approach = smooth(Math.max(0, -sy));
+      const fly = approach * approach;
+      const distance = 15.5 - 18.3 * fly;
+      const focal = scale * 15.5 * (1 - fly) + Math.min(vw, vh) * 0.81 * fly;
+      const heading = yaw - Math.atan2(cy, -sy) * fly;
+      const tilt = pitch * (1 - fly) + 0.035 * fly;
+      const ch = Math.cos(heading), sh = Math.sin(heading);
+      const ct = Math.cos(tilt), st = Math.sin(tilt);
+      function helixPoint(x, y, z) {
+        const side = x * ch - z * sh;
+        const along = x * sh + z * ch;
+        const rz = y * st + along * ct;
+        const depth = distance + rz;
+        const k = focal / Math.max(0.12, depth);
+        return { px: ox + side * k, py: oy - (y * ct - along * st) * k,
+          rz: rz - 6.3 * fly, depth, persp: Math.min(2.85, k / scale) };
+      }
+      // 断面图在近距离退隐，避免穿过相机平面时遮住螺旋。
+      const guides = 1 - smooth(Math.min(1, fly / 0.66));
+      c2d.globalAlpha = guides;
 
       // 1. 三维中心历史周期轴（极细隐线）
       const axL = project3D(-5.4, 0, 0, ox, oy, scale, cy, sy, cp, sp);
@@ -280,13 +303,13 @@
       c2d.beginPath(); c2d.moveTo(axL.px, axL.py); c2d.lineTo(axR.px, axR.py); c2d.stroke();
 
       // 预计算三维无限螺旋主曲线 r(u) = (u, A sin(ωu+φ), A cos(ωu+φ))
-      const uMin = -5.2, uMax = 5.2, segs = 220, omega = 1.48;
+      const uMin = -5.2 - 7 * fly, uMax = 5.2, segs = 440, omega = 1.48;
       const pts = new Array(segs + 1);
       for (let i = 0; i <= segs; i++) {
         const u = uMin + (i / segs) * (uMax - uMin);
         const ang = omega * u + phi;
-        const p = project3D(u, A * Math.sin(ang), A * Math.cos(ang), ox, oy, scale, cy, sy, cp, sp);
-        pts[i] = { px: p.px, py: p.py, persp: p.persp, rz: p.rz, u };
+        const p = helixPoint(u, A * Math.sin(ang), A * Math.cos(ang));
+        pts[i] = { ...p, u };
       }
 
       // 底部淡雅水平面投影曲线（强化环绕时的三维空间参照）
@@ -295,7 +318,7 @@
       c2d.beginPath();
       for (let i = 0; i <= segs; i += 2) {
         const u = pts[i].u;
-        const p = project3D(u, -A * 1.38, A * Math.cos(omega * u + phi), ox, oy, scale, cy, sy, cp, sp);
+        const p = helixPoint(u, -A * 1.38, A * Math.cos(omega * u + phi));
         if (i === 0) c2d.moveTo(p.px, p.py); else c2d.lineTo(p.px, p.py);
       }
       c2d.stroke();
@@ -303,14 +326,16 @@
       // 预计算 19 枚困于周期螺旋的 95% 冷银质点
       const crowdPts = new Array(CROWD.length);
       for (let i = 0; i < CROWD.length; i++) {
-        const uL = ((CROWD[i] + loopFrac * 10.0 + 5.0) % 10.0) - 5.0;
+        const uL = ((CROWD[i] + loopFrac * 10.0 + 5.0) % 10.0) - 5.0 - 6.9 * fly;
         const ang = omega * uL + phi;
-        crowdPts[i] = project3D(uL, A * Math.sin(ang) * 0.94, A * Math.cos(ang), ox, oy, scale, cy, sy, cp, sp);
+        crowdPts[i] = helixPoint(uL, A * Math.sin(ang) * 0.94, A * Math.cos(ang));
       }
 
       // 【远景层】螺旋后半段与远端 95% 质点
+      c2d.globalAlpha = 1;
       drawHelixPass(pts, segs, true);
       drawCrowdPass(crowdPts, true);
+      c2d.globalAlpha = guides;
 
       // 中心断面周期参考圆 (u = 0, y² + z² = A²)，环绕至端面视角时显现完整历史圆环
       c2d.strokeStyle = "rgba(176, 200, 236, 0.16)";
@@ -318,7 +343,7 @@
       c2d.beginPath();
       for (let i = 0; i <= 64; i++) {
         const th = (i / 64) * Math.PI * 2;
-        const p = project3D(0, A * Math.sin(th), A * Math.cos(th), ox, oy, scale, cy, sy, cp, sp);
+        const p = helixPoint(0, A * Math.sin(th), A * Math.cos(th));
         if (i === 0) c2d.moveTo(p.px, p.py); else c2d.lineTo(p.px, p.py);
       }
       c2d.stroke();
@@ -413,7 +438,7 @@
       c2d.stroke();
 
       // 均值 μ(t) 与当前螺旋相位点牵引虚线
-      const hNow = project3D(0, mu, A * Math.cos(phi), ox, oy, scale, cy, sy, cp, sp);
+      const hNow = helixPoint(0, mu, A * Math.cos(phi));
       const muAxis = axisPt(mu);
       c2d.save();
       c2d.setLineDash([3, 5]);
@@ -449,8 +474,10 @@
       c2d.stroke();
 
       // 【近景层】螺旋前半段与近端 95% 质点，形成真实三维穿插遮挡
+      c2d.globalAlpha = 1;
       drawHelixPass(pts, segs, false);
       drawCrowdPass(crowdPts, false);
+      c2d.globalAlpha = guides;
 
       // 唯一 1 枚暖金质点沿逃逸轨线平稳滑翔，彻底不受下方三维周期裹挟
       const gu = -3.4 + ((loopFrac * 4) % 1) * 8.2;
@@ -466,6 +493,7 @@
       c2d.beginPath(); c2d.arc(p95Tip.px, p95Tip.py, 9.5, 0, 6.283); c2d.fill();
       c2d.fillStyle = "#ffe099";
       c2d.beginPath(); c2d.arc(p95Tip.px, p95Tip.py, 3.5, 0, 6.283); c2d.fill();
+      c2d.globalAlpha = 1;
     }
 
     function startLoop() {
