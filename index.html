@@ -185,15 +185,6 @@
     const CROWD = Array.from({ length: 19 }, (_, i) => -4.8 + (i / 18) * 9.6);
     function normalPdf(z) { return 0.39894228 * Math.exp(-0.5 * z * z); }
 
-    function project3D(x, y, z, ox, oy, scale, cy, sy, cp, sp) {
-      const rx = x * cy - z * sy;
-      const rz1 = x * sy + z * cy;
-      const ry = y * cp - rz1 * sp;
-      const rz = y * sp + rz1 * cp;
-      const persp = 15.5 / (15.5 + rz);
-      return { px: ox + rx * scale * persp, py: oy - ry * scale * persp, persp, rz };
-    }
-
     function resize() {
       vw = Math.max(360, window.innerWidth);
       vh = Math.max(300, window.innerHeight);
@@ -261,7 +252,7 @@
       const yaw = 0.36 + loopFrac * Math.PI * 4;
       const pitch = 0.24 + 0.14 * Math.sin(loopFrac * Math.PI * 4);
       const cy = Math.cos(yaw), sy = Math.sin(yaw);
-      const cp = Math.cos(pitch), sp = Math.sin(pitch);
+
 
       // 纯粹哑光深空黑底（零文字、零网格、零装饰）
       c2d.fillStyle = "#07090f";
@@ -270,45 +261,47 @@
       // 保持原始构图中心，近景让螺旋向画面两侧延伸。
       const ox = vw * 0.50;
       const oy = vh * 0.54;
-      // 每圈朝向螺旋轴线时穿过中心。相机沿轴推进，远处再接回原环绕轨迹。
+      // 每圈朝向螺旋轴线时穿过近端线圈。相机沿轴推进，远处再接回原环绕轨迹。
       const zoom = 0.92 + 0.66 * cy * cy;
       const scale = Math.min(vw * 0.066, vh * 0.118) * zoom;
       const smooth = t => t * t * (3 - 2 * t);
       const approach = smooth(Math.max(0, -sy));
       const fly = approach * approach;
-      const distance = 15.5 - 18.3 * fly;
-      const focal = scale * 15.5 * (1 - fly) + Math.min(vw, vh) * 0.81 * fly;
+      const distance = 15.5 - 12.6 * fly;
+      const focal = scale * 15.5 * (1 - fly) + Math.min(vw, vh) * 0.72 * fly;
       const heading = yaw - Math.atan2(cy, -sy) * fly;
       const tilt = pitch * (1 - fly) + 0.035 * fly;
       const ch = Math.cos(heading), sh = Math.sin(heading);
       const ct = Math.cos(tilt), st = Math.sin(tilt);
-      function helixPoint(x, y, z) {
+      function project(x, y, z) {
         const side = x * ch - z * sh;
         const along = x * sh + z * ch;
         const rz = y * st + along * ct;
         const depth = distance + rz;
         const k = focal / Math.max(0.12, depth);
         return { px: ox + side * k, py: oy - (y * ct - along * st) * k,
-          rz: rz - 6.3 * fly, depth, persp: Math.min(2.85, k / scale) };
+          rz: rz - 2.5 * fly, depth, persp: Math.min(2.85, k / scale) };
       }
-      // 断面图在近距离退隐，避免穿过相机平面时遮住螺旋。
+      // 只淡出参考轴、底部投影和参考圆。正态分布和 P95 始终与螺旋共用透视。
       const guides = 1 - smooth(Math.min(1, fly / 0.66));
       c2d.globalAlpha = guides;
 
       // 1. 三维中心历史周期轴（极细隐线）
-      const axL = project3D(-5.4, 0, 0, ox, oy, scale, cy, sy, cp, sp);
-      const axR = project3D(5.4, 0, 0, ox, oy, scale, cy, sy, cp, sp);
+      const axL = project(-5.4, 0, 0);
+      const axR = project(5.4, 0, 0);
       c2d.strokeStyle = "rgba(176, 198, 230, 0.13)";
       c2d.lineWidth = 1;
       c2d.beginPath(); c2d.moveTo(axL.px, axL.py); c2d.lineTo(axR.px, axR.py); c2d.stroke();
 
       // 预计算三维无限螺旋主曲线 r(u) = (u, A sin(ωu+φ), A cos(ωu+φ))
-      const uMin = -5.2 - 7 * fly, uMax = 5.2, segs = 440, omega = 1.48;
+      const uMin = -5.2 - 3 * fly, uMax = 5.2, segs = 440, omega = 1.48;
       const pts = new Array(segs + 1);
       for (let i = 0; i <= segs; i++) {
-        const u = uMin + (i / segs) * (uMax - uMin);
+        // 中心采样点始终精确落在 u = 0。
+        const f = 2 * i / segs - 1;
+        const u = f < 0 ? -f * uMin : f * uMax;
         const ang = omega * u + phi;
-        const p = helixPoint(u, A * Math.sin(ang), A * Math.cos(ang));
+        const p = project(u, A * Math.sin(ang), A * Math.cos(ang));
         pts[i] = { ...p, u };
       }
 
@@ -318,7 +311,7 @@
       c2d.beginPath();
       for (let i = 0; i <= segs; i += 2) {
         const u = pts[i].u;
-        const p = helixPoint(u, -A * 1.38, A * Math.cos(omega * u + phi));
+        const p = project(u, -A * 1.38, A * Math.cos(omega * u + phi));
         if (i === 0) c2d.moveTo(p.px, p.py); else c2d.lineTo(p.px, p.py);
       }
       c2d.stroke();
@@ -326,9 +319,9 @@
       // 预计算 19 枚困于周期螺旋的 95% 冷银质点
       const crowdPts = new Array(CROWD.length);
       for (let i = 0; i < CROWD.length; i++) {
-        const uL = ((CROWD[i] + loopFrac * 10.0 + 5.0) % 10.0) - 5.0 - 6.9 * fly;
+        const uL = ((CROWD[i] + loopFrac * 10.0 + 5.0) % 10.0) - 5.0 - 3 * fly;
         const ang = omega * uL + phi;
-        crowdPts[i] = helixPoint(uL, A * Math.sin(ang) * 0.94, A * Math.cos(ang));
+        crowdPts[i] = project(uL, A * Math.sin(ang) * 0.94, A * Math.cos(ang));
       }
 
       // 【远景层】螺旋后半段与远端 95% 质点
@@ -343,31 +336,34 @@
       c2d.beginPath();
       for (let i = 0; i <= 64; i++) {
         const th = (i / 64) * Math.PI * 2;
-        const p = helixPoint(0, A * Math.sin(th), A * Math.cos(th));
+        const p = project(0, A * Math.sin(th), A * Math.cos(th));
         if (i === 0) c2d.moveTo(p.px, p.py); else c2d.lineTo(p.px, p.py);
       }
       c2d.stroke();
 
+      c2d.globalAlpha = 1;
       // 2. 动态正态分布曲线 N(μ(t), σ(t)²) —— 锚定三维中心纵轴 (0, y, 0)，随环绕柔和面朝观察者
       // 在相机空间给两端留出渐隐的余量，不改变均值、标准差和 P95 的投影。
-      const below = (vh * 0.94 - oy) / scale;
-      const lowerLimit = -below / (cp + below * sp / 15.5);
+      const below = (vh * 0.94 - oy) / focal;
+      const lowerLimit = -below * distance / (ct + below * st);
       const yMin = Math.max(mu - 4.2 * sigma, lowerLimit, -3.38);
-      const yMax = Math.min(mu + 4.2 * sigma, E + 1.52);
+      const above = (oy - vh * 0.04) / focal;
+      const upperLimit = above * distance / (ct - above * st);
+      const yMax = Math.min(mu + 4.2 * sigma, E + 1.52, upperLimit);
       const pdfWorld = 2.45 / Math.pow(Math.max(0.28, sigma), 0.56);
       const N = 92;
 
-      const topAxis = project3D(0, E + Math.min(0.90, Math.max(0.50, 1.35 * sigma + 0.08)), 0, ox, oy, scale, cy, sy, cp, sp);
-      const botAxis = project3D(0, -A * 1.42, 0, ox, oy, scale, cy, sy, cp, sp);
+      const topAxis = project(0, E + Math.min(0.90, Math.max(0.50, 1.35 * sigma + 0.08)), 0);
+      const botAxis = project(0, -A * 1.42, 0);
       c2d.strokeStyle = "rgba(200, 218, 244, 0.22)";
       c2d.lineWidth = 1;
       c2d.beginPath(); c2d.moveTo(botAxis.px, botAxis.py); c2d.lineTo(topAxis.px, topAxis.py); c2d.stroke();
 
       const bellPt = (yv) => {
         const w = normalPdf((yv - mu) / sigma) * pdfWorld;
-        return project3D(w * cy, yv, -w * sy, ox, oy, scale, cy, sy, cp, sp);
+        return project(w * ch, yv, -w * sh);
       };
-      const axisPt = (yv) => project3D(0, yv, 0, ox, oy, scale, cy, sy, cp, sp);
+      const axisPt = (yv) => project(0, yv, 0);
 
       // 同一端的描边与填色共用透明度曲线，在外端平滑衰减至零。
       function tailPaint(rgb, alpha, outer, inner) {
@@ -438,7 +434,7 @@
       c2d.stroke();
 
       // 均值 μ(t) 与当前螺旋相位点牵引虚线
-      const hNow = helixPoint(0, mu, A * Math.cos(phi));
+      const hNow = project(0, mu, A * Math.cos(phi));
       const muAxis = axisPt(mu);
       c2d.save();
       c2d.setLineDash([3, 5]);
@@ -447,11 +443,13 @@
       c2d.beginPath(); c2d.moveTo(hNow.px, hNow.py); c2d.lineTo(muAxis.px, muAxis.py); c2d.stroke();
       c2d.restore();
       c2d.fillStyle = "#c2d8f8";
-      c2d.beginPath(); c2d.arc(hNow.px, hNow.py, 3.6 * hNow.persp, 0, 6.283); c2d.fill();
+      c2d.beginPath(); c2d.arc(hNow.px, hNow.py, 3.6 * Math.min(1.5, hNow.persp), 0, 6.283); c2d.fill();
 
       // 3. P95 水平临界切线 + Top 5% 脱离周期的三维暖金逃逸曲线
-      const escL = project3D(-5.2, E, 0, ox, oy, scale, cy, sy, cp, sp);
-      const escR = project3D(5.2, E, 0, ox, oy, scale, cy, sy, cp, sp);
+      const escL = project(-5.2, E, 0);
+      // 只绘制相机前方的金线，保留中心截面与 P95 切点。
+      const endU = Math.min(5.2, (distance - 0.2) / Math.max(0.001, -sh * ct));
+      const escR = project(endU, E, 0);
       c2d.save();
       c2d.setLineDash([5, 5]);
       c2d.strokeStyle = "rgba(255, 212, 122, 0.40)";
@@ -461,9 +459,9 @@
 
       c2d.beginPath();
       for (let i = 0; i <= 96; i++) {
-        const u = -3.8 + (i / 96) * 9.0;
+        const u = -3.8 + (i / 96) * (endU + 3.8);
         const lift = u < 0 ? E + 0.022 * u : E + 0.11 * Math.pow(u, 1.06);
-        const p = project3D(u, lift, 0, ox, oy, scale, cy, sy, cp, sp);
+        const p = project(u, lift, 0);
         if (i === 0) c2d.moveTo(p.px, p.py); else c2d.lineTo(p.px, p.py);
       }
       c2d.strokeStyle = "rgba(255, 210, 120, 0.20)";
@@ -477,17 +475,18 @@
       c2d.globalAlpha = 1;
       drawHelixPass(pts, segs, false);
       drawCrowdPass(crowdPts, false);
-      c2d.globalAlpha = guides;
 
       // 唯一 1 枚暖金质点沿逃逸轨线平稳滑翔，彻底不受下方三维周期裹挟
       const gu = -3.4 + ((loopFrac * 4) % 1) * 8.2;
       const gy = gu < 0 ? E + 0.022 * gu : E + 0.11 * Math.pow(gu, 1.06);
-      const gp = project3D(gu, gy, 0, ox, oy, scale, cy, sy, cp, sp);
+      const gp = project(gu, gy, 0);
+      c2d.globalAlpha = smooth(Math.max(0, Math.min(1, gp.depth - 0.2)));
       c2d.fillStyle = "rgba(255, 214, 130, 0.24)";
-      c2d.beginPath(); c2d.arc(gp.px, gp.py, (10 + energy * 5) * gp.persp, 0, 6.283); c2d.fill();
+      c2d.beginPath(); c2d.arc(gp.px, gp.py, (10 + energy * 5) * Math.min(1.45, gp.persp), 0, 6.283); c2d.fill();
       c2d.fillStyle = "#fff0c2";
-      c2d.beginPath(); c2d.arc(gp.px, gp.py, 3.8 * gp.persp, 0, 6.283); c2d.fill();
+      c2d.beginPath(); c2d.arc(gp.px, gp.py, 3.8 * Math.min(1.45, gp.persp), 0, 6.283); c2d.fill();
 
+      c2d.globalAlpha = 1;
       // P95 临界切点高亮节点
       c2d.fillStyle = "rgba(255, 214, 130, 0.25)";
       c2d.beginPath(); c2d.arc(p95Tip.px, p95Tip.py, 9.5, 0, 6.283); c2d.fill();
