@@ -3,12 +3,11 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title>Cycle · P95</title>
+  <title>周期 · Wave</title>
   <style>
     * { box-sizing: border-box }
-    body { margin: 0; overflow: hidden; background: #01030b; color: #cae4fc }
-    canvas { display: block; width: 100%; height: 100%; position: fixed; inset: 0; touch-action: none; cursor: grab }
-    canvas:active { cursor: grabbing }
+    body { margin: 0; overflow: hidden; background: #05080f; color: #cae4fc }
+    canvas { display: block; width: 100%; height: 100%; position: fixed; inset: 0; touch-action: manipulation }
     button {
       position: fixed; right: max(16px, env(safe-area-inset-right)); bottom: max(16px, env(safe-area-inset-bottom));
       color: #90a9c6; background: none; border: none; padding: 0; width: 44px; height: 44px;
@@ -28,15 +27,13 @@
   </style>
 </head>
 <body>
-  <canvas id="sky" aria-hidden="true"></canvas>
-  <canvas id="scene" role="img" aria-label="穿行于巨大的星体和浮尘之间。周期的潮汐牵动着大多数微光，另有百分之五沿各自的方向逸出。拖动可改变视角。"></canvas>
+  <canvas id="scene" role="img" aria-label="一列由粒子组成的行波。每个粒子在原处振动，波峰依次向前传递，每八秒重复一次。"></canvas>
   <audio id="music" loop autoplay preload="auto" src="./output/golden_settlement_mojito_sunset_loop.wav"></audio>
   <button id="sound" type="button" aria-pressed="false" aria-label="播放音乐" title="播放音乐"><span></span><span></span><span></span><span></span><span></span></button>
   <script>
     const music = document.getElementById("music");
     const sound = document.getElementById("sound");
     const canvas = document.getElementById("scene");
-    const ctx = canvas.getContext("2d");
     music.volume = 0.86;
     let pausedByUser = false;
     function syncSound() {
@@ -63,542 +60,78 @@
     });
     playMusic();
 
-    const tau = Math.PI * 2;
-    const random = Math.random;
-    const clamp = (x, lo, hi) => Math.min(hi, Math.max(lo, x));
-    const smooth = x => x * x * (3 - 2 * x);
-    const fraction = x => x - Math.floor(x);
-    const normal = () => Math.sqrt(-2 * Math.log(1 - random())) * Math.cos(tau * random());
-    const count = matchMedia("(max-width: 650px)").matches ? 8000 : 18000;
-    const boundCount = count * 19 / 20;
-    const q95 = 1.6448536269514722;
+    const context = canvas.getContext("2d", { alpha: false });
+    const period = 8;
+    const turn = 2 * Math.PI;
+    const visibleWaves = 2.62;
+    let lengthPx, breadthPx, wavelength, amplitude, pointScale;
 
-    // Invert the normal CDF at the midpoint of each equal-probability slot.
-    // A single forward integration builds all ranks, including both tails.
-    function normalRanks(n) {
-      const ranks = new Float64Array(n);
-      const step = 0.0002;
-      let z = -6.5, mass = 0, density = 0;
-      for (let k = 0; k < n / 2; k++) {
-        const quantile = (k + 0.5) / n;
-        while (mass < quantile) {
-          density = Math.exp(-0.5 * (z + step / 2) ** 2) / Math.sqrt(tau);
-          mass += step * density;
-          z += step;
-        }
-        ranks[k] = z - (mass - quantile) / density;
-        ranks[n - 1 - k] = -ranks[k];
-      }
-      return ranks;
+    function fit() {
+      const w = canvas.clientWidth;
+      const h = canvas.clientHeight;
+      const ratio = Math.min(window.devicePixelRatio || 1, 2.5);
+      canvas.width = Math.round(w * ratio);
+      canvas.height = Math.round(h * ratio);
+      lengthPx = Math.max(w, h);
+      breadthPx = Math.min(w, h);
+      wavelength = lengthPx / visibleWaves;
+      amplitude = Math.min(.218 * breadthPx, .34 * wavelength);
+      pointScale = Math.max(.79, Math.min(1.85, Math.sqrt(w * h / 960000)));
+      context.setTransform(ratio, 0, 0, ratio, canvas.width / 2, canvas.height / 2);
+      if (h > w) context.rotate(-Math.PI / 2);
     }
+    fit();
+    window.addEventListener("resize", fit);
 
-    const ranks = normalRanks(count);
-    const sky = document.getElementById("sky");
-    let w, h, focal, scale, density;
-    const radius = 212;
-    const add = (a, b, k) => a.map((v, i) => v + k * b[i]);
-    const { sin, cos, sqrt, exp, hypot, abs } = Math;
-    const soft = v => smooth(clamp(v, 0, 1));
-
-    // A local tangent frame follows the camera in orbit. The sky, horizon
-    // and nearby motes all use the same perspective and attitude.
-    let drag = null, lookX = 0, lookY = 0;
-    let yawOffset = 0, pitchOffset = 0;
-    canvas.addEventListener("pointerdown", e => {
-      if (!e.isPrimary || e.button !== 0) return;
-      canvas.setPointerCapture(e.pointerId);
-      drag = [e.clientX, e.clientY];
-    });
-    canvas.addEventListener("pointermove", e => {
-      if (!drag || !canvas.hasPointerCapture(e.pointerId)) return;
-      lookX -= 2.6 * (e.clientX - drag[0]) / w;
-      lookY = clamp(lookY + 1.65 * (drag[1] - e.clientY) / h, -.92, .65);
-      drag = [e.clientX, e.clientY];
-    });
-    canvas.addEventListener("lostpointercapture", () => { drag = null; });
-
-    function camera(t, dt) {
-      if (!drag) {
-        lookX *= exp(-dt * .31);
-        lookY *= exp(-dt * .31);
-      }
-      yawOffset += (lookX-yawOffset) * (1-exp(-dt*13));
-      pitchOffset += (lookY-pitchOffset) * (1-exp(-dt*13));
-      const travel = 5.15*t + 7.6*sin(.38*t) + 4.1*sin(.65*t);
-      const orbit = travel / 246;
-      const altitude = 37 + 16*sin(.124*t-.45) - 9*sin(.204*t);
-      const distance = radius + altitude;
-      const horizon = sqrt(1-(radius/distance)**2);
-      const bank = -.35*cos(.17*t) - .20*sin(.079*t+.9) + .092*sin(.33*t);
-      const yaw = .27*sin(.184*t) + .16*cos(.122*t+.8) + yawOffset;
-      const clearance = .25 + .30*sin(.145*t-.69) + .14*sin(.24*t+.18);
-      const pitch = clamp(Math.asin(horizon)-clearance+pitchOffset,-.75,1.18);
-      const fwd = [sin(yaw)*cos(pitch), -sin(pitch), cos(yaw)*cos(pitch)];
-      const right = [cos(yaw),0,-sin(yaw)];
-      const up = [sin(yaw)*sin(pitch), cos(pitch), cos(yaw)*sin(pitch)];
-      const x = add(right.map(v=>v*cos(bank)),up,sin(bank));
-      const y = add(up.map(v=>v*cos(bank)),right,-sin(bank));
-      const angle = orbit - .489;
-      const sun = [-.26, .96561*sin(angle), .96561*cos(angle)];
-      focal = Math.min(w,h) * (.90+.07*cos(.177*t)) * Math.max(1,Math.max(w/h,h/w)/2.25);
-      return {x,y,fwd,travel,orbit,altitude,distance,horizon,sun,
-        side: 7.6*sin(t*.151) + 2.45*sin(.47*t)};
-    }
-
-    function atmosphere(gl) {
-      const program = gl.createProgram();
-      function shader(type, source) {
-        const s = gl.createShader(type);
-        gl.shaderSource(s, source);
-        gl.compileShader(s);
-        if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw Error(gl.getShaderInfoLog(s));
-        gl.attachShader(program,s);
-        gl.deleteShader(s);
-      }
-      shader(gl.VERTEX_SHADER, `#version 300 es
-        void main() {
-          vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2);
-          gl_Position = vec4(2.*p-1.,0.,1.);
-        }`);
-      shader(gl.FRAGMENT_SHADER, `#version 300 es
-precision highp float;
-precision highp sampler3D;
-uniform sampler3D noiseVolume;
-uniform mat3 basis;
-uniform vec3 viewport, sun;
-uniform float distanceToCore, orbit, time;
-out vec4 pixel;
-
-float n(vec3 p) { return texture(noiseVolume, p / 96.).r; }
-float clouds(vec3 p) {
-  float v = 0., weight = .48;
-  for (int i=0; i<7; i++) {
-    v += weight*(n(p)-.5);
-    weight *= .574;
-    p = vec3(p.z+p.x*.18,p.x-p.z*.18,p.y)*2.09+vec3(3.,13.,11.);
-  }
-  return v;
-}
-vec3 skyLight(vec3 d) {
-  // A tilted dust plane in the fixed sky, with dark foreground veils.
-  float c=cos(orbit), s=sin(orbit);
-  vec3 a = vec3(d.x, d.y*c-d.z*s, d.z*c+d.y*s);
-  vec3 normal=normalize(vec3(.56,.80,.19));
-  float lat=dot(a,normal);
-  vec3 p = (a+normal*lat*.86)*4.4+vec3(0.,.004*time,0.);
-  float fog=clouds(p+vec3(9.,3.,7.));
-  float lanes=clouds(p*2.7+vec3(.06,2.,4.)+fog*.74);
-  float mid=lat+fog*.43+.12*sin(3.*a.x);
-  float body=exp(-abs(mid)*4.3);
-  float bright=pow(max(.04,.42+fog+lanes*.56),2.)*body*2.8;
-  float shadow=smoothstep(-.16,.27,lanes+.09*fog);
-  float veil=exp(-abs(mid+lanes*.17-.03)*12.);
-  vec3 b=vec3(.010,.017,.034)+vec3(.012,.022,.034)*(fog+.4);
-  vec3 blue=mix(vec3(.075,.158,.258),vec3(.266,.309,.37),clamp(.57+1.6*lanes+fog,0.,1.));
-  vec3 gas=blue*bright+vec3(.25,.155,.082)*veil*max(0.,.48+fog+.34*lanes);
-  return b+gas*(1.-.93*shadow*exp(-abs(mid+.03)*4.4));
-}
-vec3 planet(vec3 d, float rim, float nearEdge) {
-  float along=-distanceToCore*d.y;
-  float t=along-sqrt(max(0.,along*along+1.-distanceToCore*distanceToCore));
-  vec3 a=normalize(vec3(0.,distanceToCore,0.)+t*d);
-  float turn=orbit-.002*time;
-  a.yz=mat2(cos(turn),sin(turn),-sin(turn),cos(turn))*a.yz;
-  float lat=dot(a,normalize(vec3(.31,.73,.56)));
-  vec3 p=6.5*a+vec3(3.,4.,9.);
-  float storm=clouds(p);
-  vec3 q=(p+vec3(.3,.7,.55)*lat*11.+storm*.48)*4.9;
-  float bands=clouds(q)*.66+.34*storm;
-  float eddies=clouds(2.6*q+bands*.43+vec3(.012*time,.0,.0));
-  float v=smoothstep(-.13,.26,bands+.38*eddies);
-  float scatter=exp(3.*rim);
-  vec3 body=vec3(.006,.010,.021)+vec3(.013,.027,.045)*v;
-  body+=vec3(.038,.079,.119)*scatter*(.16+.76*v+.48*eddies);
-  body+=vec3(.091,.105,.12)*pow(scatter,2.)*nearEdge*max(.0,.35+bands+.35*eddies);
-  return body;
-}
-void main() {
-  vec2 uv=(gl_FragCoord.xy-.5*viewport.xy)/viewport.z;
-  vec3 d=normalize(basis*vec3(uv,1.));
-  // Signed angular height above the true limb, measured in the camera's local frame.
-  float horizon=sqrt(1.-1./(distanceToCore*distanceToCore));
-  float rim=(d.y+horizon)*distanceToCore;
-  float edge=length(d-sun);
-  float proximity=exp(-2.9*edge);
-  float aa=max(.00025,fwidth(rim));
-  vec3 col=vec3(0.);
-  if (rim > -aa) col=skyLight(d);
-  if (rim < aa) col=mix(planet(d,rim,proximity),col,smoothstep(-aa,aa,rim));
-  float fray=.91+.11*n(d*36.)+.04*n(d*92.);
-  float glow=exp(-abs(rim)*(rim<0.?37.:16.));
-  float inner=exp(-abs(rim)*140.);
-  float line=exp(-abs(rim)*540.);
-  float light=.115+.69*proximity+.18*max(0.,dot(d,normalize(vec3(.42,0.,.84))));
-  col+=fray*light*(vec3(.054,.196,.36)*glow+vec3(.21,.435,.60)*inner+vec3(.73,.90,1.)*line);
-  col+=vec3(.94,.50,.25)*proximity*proximity*(.72*inner+.18*glow+.12*exp(-abs(rim)*7.));
-  float rise=smoothstep(-.044,.016,sun.y+horizon);
-  float r=length(uv);
-  float ray=uv.y-dot(sun,basis[1])/max(.05,dot(sun,basis[2]));
-  float solar=.000215/(.000026+edge*edge)+.21*exp(-edge*5.)+.10*exp(-edge*14.);
-  solar+=.105*exp(-abs(ray)*435.-edge*4.2)*smoothstep(.12,.36,dot(sun,basis[2]));
-  col+=vec3(1.,.74,.47)*solar*(.04+.96*rise)*smoothstep(-.13,.002,rim);
-  col+=vec3(1.,.80,.56)*(.34*exp(-edge*6.)+.4*exp(-edge*19.))*smoothstep(-.23,-.01,sun.y+horizon);
-  col*=1.-.30*smoothstep(.42,1.98,r);
-  col=col/(.91+.34*col);
-  float grain=fract(52.982*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))+.0007*time));
-  pixel=vec4(col+(grain-.5)*.011,1.);
-}
-`);
-      gl.linkProgram(program);
-      if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw Error(gl.getProgramInfoLog(program));
-      gl.useProgram(program);
-      const data = new Uint8Array(96**3);
-      let seed = 3282017;
-      for (let i=0; i<data.length; i++) {
-        seed = Math.imul(1664525,seed)+1013904223 | 0;
-        data[i] = seed >>> 24;
-      }
-      const tex = gl.createTexture();
-      gl.bindTexture(gl.TEXTURE_3D,tex);
-      gl.texImage3D(gl.TEXTURE_3D,0,gl.R8,96,96,96,0,gl.RED,gl.UNSIGNED_BYTE,data);
-      gl.texParameteri(gl.TEXTURE_3D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);
-      gl.texParameteri(gl.TEXTURE_3D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
-      const loc = {};
-      for (const name of ["basis","sun","viewport","orbit","time","distanceToCore"])
-        loc[name] = gl.getUniformLocation(program,name);
-      return (t,cam) => {
-        gl.viewport(0,0,sky.width,sky.height);
-        gl.uniformMatrix3fv(loc.basis,false,[...cam.x,...cam.y,...cam.fwd]);
-        gl.uniform3fv(loc.sun,cam.sun);
-        gl.uniform3f(loc.viewport,sky.width,sky.height,focal*sky.width/w);
-        gl.uniform1f(loc.orbit,cam.orbit);
-        gl.uniform1f(loc.time,t);
-        gl.uniform1f(loc.distanceToCore,cam.distance/radius);
-        gl.drawArrays(gl.TRIANGLES,0,3);
-      };
-    }
-
-    // Preserve the same perspective and flight when hardware graphics is disabled.
-    function softSky(t,cam) {
-      const dx = -cam.x[1], dy = cam.y[1], length = hypot(dx,dy);
-      const d = focal * Math.tan(Math.asin(cam.horizon) + Math.asin(cam.fwd[1]));
-      const r = focal * 1.75;
-      const x = w*.5 + (r+d)*dx/length, y = h*.5 + (r+d)*dy/length;
-      const g = ctx.createRadialGradient(x,y,0,x,y,r*2.5);
-      for (const [at,col] of [[0,"#01030a"],[.35,"#08101e"],[.397,"#294964"],[.4,"#7197b1"],
-        [.402,"#28445d"],[.43,"#0d1c33"],[.58,"#060b18"],[1,"#02050c"]]) g.addColorStop(at,col);
-      ctx.fillStyle = g;
-      ctx.fillRect(0,0,w,h);
-    }
-    let renderSky = softSky;
-    function initSky() {
-      try {
-        const gl = sky.getContext("webgl2", {alpha:false, antialias:false, depth:false});
-        if (gl) {
-          renderSky = atmosphere(gl);
-          canvas.style.mixBlendMode = "screen";
-        }
-      } catch (e) { console.warn(e); renderSky = softSky; }
-    }
-    initSky();
-    sky.addEventListener("webglcontextlost", e => { e.preventDefault(); renderSky = softSky; });
-    sky.addEventListener("webglcontextrestored", initSky);
-    function resize() {
-      w = Math.max(canvas.clientWidth,1);
-      h = Math.max(canvas.clientHeight,1);
-      scale = clamp(sqrt(w*h/870000),.71,1.5);
-      density = Math.min(devicePixelRatio,2,Math.max(1,sqrt(4000000/(w*h))));
-      canvas.width = Math.round(w*density);
-      canvas.height = Math.round(h*density);
-      const res = Math.min(density,sqrt(2000000/(w*h)));
-      sky.width = Math.max(1,Math.round(w*res));
-      sky.height = Math.max(1,Math.round(h*res));
-      ctx.setTransform(density,0,0,density,0,0);
-    }
-    window.addEventListener("resize",resize);
-    resize();
-    function profile(core, halo, haze=false) {
-      const stamp = document.createElement("canvas");
-      stamp.width = stamp.height = 64;
-      const g = stamp.getContext("2d");
-      const color = g.createRadialGradient(32,32,0,32,32,32);
-      color.addColorStop(0,core);
-      if (haze) {
-        color.addColorStop(.24,halo+"80");
-        color.addColorStop(.6,halo+"17");
-      } else {
-        color.addColorStop(.11,core+"f5");
-        color.addColorStop(.19,halo+"b8");
-        color.addColorStop(.27,halo+"46");
-        color.addColorStop(.51,halo+"11");
-      }
-      color.addColorStop(1,halo+"00");
-      g.fillStyle = color;
-      g.fillRect(0,0,64,64);
-      return stamp;
-    }
-    const silver = profile("#ffffff","#bcd9ff");
-    const blue = profile("#daf4ff","#739cde");
-    const ice = profile("#e9fcff","#66cdeb");
-    const cream = profile("#fffaf1","#ffe1b9");
-    const gold = profile("#fff6d1","#ffad54");
-    const mist = profile("#6eafff","#3876d0",true);
-    const fire = profile("#ffb05e","#ff853c",true);
-    function stamp(tex,x,y,r,a) {
-      ctx.globalAlpha = Math.min(1,a);
-      ctx.drawImage(tex,x-r,y-r,r+r,r+r);
-    }
-
-    // Distant starlight stays fixed in the inertial frame. It disappears
-    // behind the planet instead of leaking onto the dark side.
-    const stars = Array.from({length: count}, (_,i) => {
-      const a = tau*random(), y = random()*2-1, r = sqrt(1-y*y);
-      const x = r*sin(a), z = r*cos(a);
-      const band = exp(-5*abs(.56*x+.80*y+.19*z));
-      const l = random()**9;
-      return { x, y, z, phase: random()*tau, l,
-        size: 1.04 + random()*.95 + l*2.12,
-        opacity: (.156+random()*.29+l*.39)*(.64+.8*band),
-        tex: i%12===0 ? cream : (i%3===0 ? blue : silver) };
-    });
-
-    function starfield(t,c) {
-      const a = sin(c.orbit), b = cos(c.orbit);
-      for (const s of stars) {
-        const x=s.x, y=s.y*b+s.z*a, z=s.z*b-s.y*a;
-        if (y < -c.horizon) continue;
-        const d=x*c.fwd[0]+y*c.fwd[1]+z*c.fwd[2];
-        if (d<.32) continue;
-        const u = w/2+focal*(x*c.x[0]+y*c.x[1]+z*c.x[2])/d;
-        const v = h/2-focal*(x*c.y[0]+y*c.y[1]+z*c.y[2])/d;
-        if (u< -10 || u>w+10 || v< -10 || v>h+10) continue;
-        const lum = s.opacity*(.90+.10*cos(t*.81+s.phase))*soft(30*(y+c.horizon));
-        stamp(s.tex,u,v,s.size*scale,lum);
-        if (s.l>.88) stamp(mist,u,v,14*scale,.105*lum);
+    // Material coordinates. Each particle retains its position along the wave
+    // and its depth. Adjacent rows sample the same wave with a phase delay.
+    const rows = breadthPx < 540 ? 37 : 49;
+    const samples = breadthPx < 540 ? 62 : 93;
+    const margin = Math.ceil(1.42 * samples);
+    const particles = [];
+    for (let j = 0; j < rows; j++) {
+      const z = (2 * j + 1) / rows - 1;
+      const depth = (z + 1) / 2;
+      const color = 'hsl(' + (222 - 26*depth) + ' 90% ' + (69 + 23*depth) + '%)';
+      for (let i = -margin; i < margin; i++) {
+        const u = (i + .5 * (j % 2)) / samples;
+        const size = Math.random() ** 14;
+        particles.push({
+          phase: turn * (u - .10 * z),
+          // Fixed oblique projection of the three-dimensional sheet.
+          x: u + .032 * z,
+          offset: .385 * z,
+          opacity: (1 - .69 * z*z) * (.54 + .36*depth + .10*size),
+          radius: .67 + .40*depth + .78*size,
+          color
+        });
       }
     }
 
-    // P95 changes the equation of motion, never the position of a grain.
-    // Exchange two ranks at a time. Each grain retains its momentum and light.
-    const holders = new Uint32Array(count);
-    const span = 198;
-    const period = 18;
-    let trail = null, nextTrace = 1.1;
-    const motes = Array.from(ranks, (rank,id) => {
-      holders[id] = id;
-      const tone = random(), bright = random()**6;
-      const s = {
-        id, rank, free: rank>q95, heat: rank>q95 ? 1 : 0,
-        tex: tone<.47 ? blue : tone<.70 ? silver : tone<.88 ? ice : cream,
-        pulse: tau*random(), speed:.51+random()*2.2, bright,
-        heading: tau*random(), course:0, response:.78+.44*random(),
-        baseZ: (random()-.5)*span, dx:0, dy:0, dz:0,
-        vx:0,vy:0,vz:0, px:-1, py:-1, visible:false,
-        last:-5, drift:random()*2.2-.65
-      };
-      seedVolume(s);
-      setCourse(s,0);
-      return s;
-    });
-    function seedVolume(s) {
-      // Overlapping, broad Gaussian layers in depth. No density curve is drawn.
-      const f = random(), x = normal()*(f<.065 ? 9.5 : 43);
-      const width = f<.065 ? 11 : f < .5 ? 31 : 10+random()*11;
-      const mean = f<.5 ? 37 : 28+.24*x + 12*sin(.046*s.baseZ+.028*x);
-      s.baseX = x;
-      s.baseY = mean + width*normal();
-      s.dx=s.dy=s.dz=0;
-      s.visible=false;
-    }
-    function phaseAt(s,t) {
-      return tau*t/period-.058*s.baseZ+.033*s.baseX+.017*s.baseY;
-    }
-    function setCourse(s,t) {
-      // Anticipate the current one quarter-cycle ahead. Take the opposite
-      // transverse heading once, then leave the periodic field entirely.
-      const next = phaseAt(s,t+period/4)-.058*s.drift*period/4;
-      const shear = .044*s.baseY-.023*s.baseX+s.pulse*.24;
-      const tide = sin(next)+.51*cos(2*next-shear);
-      const sign = tide>0 ? -1 : 1;
-      s.course = sign*(.49+.48*abs(tide)+.27*sin(s.heading));
-    }
-    function exchange(t) {
-      const low = Math.floor(random()*boundCount);
-      const high = boundCount+Math.floor(random()*(count-boundCount));
-      const a = motes[holders[low]], b = motes[holders[high]];
-      if (t-a.last<1.3 || t-b.last<2.4 || (trail && b===trail.grain)) return;
-      holders[low]=b.id;
-      holders[high]=a.id;
-      a.rank=ranks[high]; b.rank=ranks[low];
-      a.free=true; b.free=false;
-      a.last=b.last=t;
-      setCourse(a,t);
-      b.baseX+=b.dx; b.baseY+=b.dy; b.baseZ+=b.dz;
-      b.dx=b.dy=b.dz=0;
-    }
-    let nextSwap=.18;
-    function advance(t,dt,c) {
-      while (nextSwap<=t) {
-        exchange(nextSwap);
-        nextSwap += (5+11*random())/(count-boundCount);
-      }
-      const damping=1-exp(-dt*1.17);
-      const warmth=1-exp(-dt*3.3);
-      for (const s of motes) {
-        s.baseZ+=s.drift*dt;
-        const z=s.baseZ+s.dz-c.travel;
-        if (z < -span/2 || z > span/2) {
-          s.baseZ=c.travel+span*(fraction(z/span+.5)-.5);
-          seedVolume(s);
-          if (trail && trail.grain===s) trail=null;
-        }
-        let tx,ty,tz;
-        if (s.free) {
-          const energy = 4.38+(s.rank-q95)*1.55;
-          const age = t-s.last;
-          const angle = .28*s.course + Math.sign(s.course)*1.34*exp(-.28*age*age);
-          tx = energy*sin(angle);
-          ty = .77+energy*cos(angle);
-          tz = .82+1.31*sin(s.heading);
-        } else {
-          const phase=phaseAt(s,t);
-          const shear=.044*s.baseY-.023*s.baseX+s.pulse*.24;
-          const strength = s.response*(1.62-.24*s.rank);
-          tx = strength*(sin(phase)+.51*cos(2*phase-shear))-.082*s.dx;
-          ty = strength*(cos(phase+.53*shear)-.43*sin(2*phase+shear))-.082*s.dy;
-          tz = .9*sin(phase+shear)-.09*s.dz;
-        }
-        s.vx+=(tx-s.vx)*damping;
-        s.vy+=(ty-s.vy)*damping;
-        s.vz+=(tz-s.vz)*damping;
-        s.dx+=dt*s.vx;
-        s.dy+=dt*s.vy;
-        s.dz+=dt*s.vz;
-        s.heat+=((s.free?1:0)-s.heat)*warmth;
+    function draw(seconds) {
+      const phase = turn * ((seconds % period) / period);
+      context.globalAlpha = 1;
+      context.globalCompositeOperation = "source-over";
+      context.fillStyle = "#05080f";
+      context.fillRect(-lengthPx/2, -breadthPx/2, lengthPx, breadthPx);
+      context.globalCompositeOperation = "lighter";
+      for (const p of particles) {
+        const y = amplitude * (Math.sin(p.phase - phase) + p.offset);
+        context.globalAlpha = p.opacity;
+        context.fillStyle = p.color;
+        context.beginPath();
+        context.arc(p.x * wavelength, -y, p.radius * pointScale, 0, turn);
+        context.fill();
       }
     }
 
-    // A rare, fading exposure of one escape. Reproject real past positions
-    // into the current view; the arc belongs to the world, not the screen.
-    function trace(t,c) {
-      if (!trail) return;
-      const { grain:s, born, end, history } = trail;
-      if (t>=end) { trail=null; return; }
-      const now = [s.baseX+s.dx, s.baseY+s.dy, s.baseZ+s.dz, t];
-      if (!history.length || t-history[history.length-1][3]>.052) history.push(now);
-      const power=soft((t-born)/1.4)*soft((end-t)/1.8);
-      let old=null;
-      ctx.lineCap="round";
-      ctx.lineWidth=Math.max(.63,scale*.86);
-      for (let i=0; i<=history.length; ++i) {
-        const [lateral,height,depth,time]=history[i]||now;
-        const x=lateral-c.side, angle=(depth-c.travel)/246;
-        const y=(radius+height)*cos(angle)-c.distance;
-        const z=(radius+height)*sin(angle);
-        const d=x*c.fwd[0]+y*c.fwd[1]+z*c.fwd[2];
-        if (d<3 || height<0) { old=null; continue; }
-        const u=w/2+focal*(x*c.x[0]+y*c.x[1]+z*c.x[2])/d;
-        const v=h/2-focal*(x*c.y[0]+y*c.y[1]+z*c.y[2])/d;
-        if (old) {
-          const life=clamp((time-born)/(t-born+.001),0,1);
-          ctx.strokeStyle=life>.45 ? "#ffe1ac" : "#bfd9f6";
-          ctx.globalAlpha=.56*sqrt(life)*power*soft((d-3)/9);
-          ctx.beginPath();
-          ctx.moveTo(old[0],old[1]);
-          ctx.lineTo(u,v);
-          ctx.stroke();
-        }
-        old=[u,v];
-      }
+    const epoch = performance.now();
+    function animate(now) {
+      draw((now - epoch) / 1000);
+      requestAnimationFrame(animate);
     }
-
-    function dust(t,dt,c) {
-      const stretch = clamp(.016/Math.max(.004,dt),.12,2.);
-      let candidate=null, pick=-1;
-      for (const s of motes) {
-        const x=s.baseX+s.dx-c.side;
-        const alt=s.baseY+s.dy;
-        const arc=s.baseZ+s.dz-c.travel;
-        const angle=arc/246;
-        const dist=radius+alt;
-        const y=dist*cos(angle)-c.distance;
-        const z=dist*sin(angle);
-        const was=s.visible;
-        s.visible=false;
-        if (alt<0 || abs(arc)>98) continue;
-        const d=x*c.fwd[0]+y*c.fwd[1]+z*c.fwd[2];
-        if (d<1.7) continue;
-        const u=w/2+focal*(x*c.x[0]+y*c.x[1]+z*c.x[2])/d;
-        const v=h/2-focal*(x*c.y[0]+y*c.y[1]+z*c.y[2])/d;
-        if (u< -35 || u>w+35 || v< -35 || v>h+35) continue;
-        const len2=x*x+y*y+z*z;
-        const near2=c.distance*c.distance-radius*radius;
-        if (len2>near2 && y<0 && y*y*c.distance*c.distance>near2*len2) continue;
-        const fade=soft((98-abs(arc))/21)*soft((d-1.7)/5)*soft(alt/7);
-        if (fade<.005) continue;
-        const heat = s.heat;
-        const flash = .75+.25*sin(s.pulse+t*s.speed);
-        const power = fade * (.38+.49*s.bright+.25*heat)*flash;
-        const size = (1.46+1.90*s.bright+.59*heat)*Math.pow(58/d,.82)*scale;
-        const light = power*clamp(80/d,.5,1.36);
-        const moveX=was?(u-s.px)*stretch:0, moveY=was?(v-s.py)*stretch:0;
-        s.px=u; s.py=v; s.visible=true;
-        const speed2=moveX*moveX+moveY*moveY;
-        if (dt>0 && speed2>1.8 && speed2<4900 && d<45) {
-          ctx.lineCap="round";
-          ctx.strokeStyle=s.free?"#ffba70":"#a6cbe7";
-          ctx.globalAlpha=Math.min(.42,light*.32);
-          ctx.lineWidth=Math.min(2.4,size*.21);
-          ctx.beginPath();
-          ctx.moveTo(u,v);
-          ctx.lineTo(u-moveX*.76,v-moveY*.76);
-          ctx.stroke();
-        }
-        const r=Math.min(size,21);
-        const close=soft((18-d)/12);
-        if (close>0) stamp(heat>.5 ? fire : mist,u,v,5.8*r,.16*close*light);
-        if (heat<.98) stamp(s.tex,u,v,r,light*(1-heat));
-        if (heat>.02) stamp(gold,u,v,r*1.17,light*heat);
-        if (s.bright>.62 || heat>.14 || d<18)
-          stamp(heat>.5?fire:mist,u,v,4.3*r,light*(.11+.11*heat));
-        if (s.free && !trail && nextTrace<=t && t-s.last<.52 && u>w*.21 && u<w*.84 && v>h*.34 && v<h*.83 &&
-          d>42 && d<78 && fade>.78 && s.bright>pick) {
-          candidate=s;
-          pick=s.bright;
-        }
-      }
-      if (candidate) {
-        trail={grain:candidate,born:t,end:t+5.2+random()*.94,history:[]};
-        nextTrace=trail.end+3.5+random()*3.6;
-      }
-    }
-
-    function draw(t,dt) {
-      const c = camera(t,dt);
-      advance(t,dt,c);
-      ctx.globalAlpha=1;
-      ctx.globalCompositeOperation="source-over";
-      ctx.clearRect(0,0,w,h);
-      renderSky(t,c);
-      ctx.globalCompositeOperation="lighter";
-      starfield(t,c);
-      trace(t,c);
-      dust(t,dt,c);
-    }
-    let previous=performance.now(), elapsed=0;
-    function frame(now) {
-      if (now-previous >= 1000/60-1.1) {
-        const dt = Math.min(.083,(now-previous)/1000);
-        elapsed+=dt;
-        previous=now;
-        draw(elapsed,dt);
-      }
-      requestAnimationFrame(frame);
-    }
-    draw(0,0);
-    requestAnimationFrame(frame);
-
-
+    draw(0);
+    requestAnimationFrame(animate);
   </script>
 </body>
 </html>
