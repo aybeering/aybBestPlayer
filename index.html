@@ -1,6 +1,6 @@
 <!--
   [INPUT]: 依赖 build_player.py 注入的 48kHz 环绕防重采样边沿无损 FLAC 占位标签，无任何外部 CDN 或界面控件
-  [OUTPUT]: 纯粹无杂物、适度留白构图与 360° 缓慢环绕视角的极简三维数学曲线空间（三维周期螺旋 + 动态正态分布 P95 临界切点耦合 + 前 5% 金色逃逸轨线），打开即自动无缝循环播放 48kHz 无损母带
+  [OUTPUT]: 纯粹无杂物、适度留白构图与 360° 缓慢环绕视角的极简三维数学曲线空间（三维周期螺旋 + 双尾渐隐的动态正态分布 + P95 金色逃逸轨线，视角缓慢推拉），打开即自动无缝循环播放 48kHz 无损母带
   [POS]: synth/ 模块的极致极简三维环绕视觉与零交互自动播放模板，页面除曲线本身外不含任何文字、网格、按钮或浮层
   [PROTOCOL]: Update this header on change, then check GEMINI.md
 -->
@@ -268,7 +268,9 @@
       // 统一三维等比缩放：留出充裕呼吸留白，360° 环绕任意角度均完整优雅入画
       const ox = vw * 0.50;
       const oy = vh * 0.54;
-      const scale = Math.min(vw * 0.066, vh * 0.145);
+      // 每圈两次推拉。正侧面展开时推进，转到端面时拉远，为纵向投影留出空间。
+      const zoom = 0.92 + 0.29 * cy * cy;
+      const scale = Math.min(vw * 0.066, vh * 0.118) * zoom;
 
       // 1. 三维中心历史周期轴（极细隐线）
       const axL = project3D(-5.4, 0, 0, ox, oy, scale, cy, sy, cp, sp);
@@ -322,12 +324,15 @@
       c2d.stroke();
 
       // 2. 动态正态分布曲线 N(μ(t), σ(t)²) —— 锚定三维中心纵轴 (0, y, 0)，随环绕柔和面朝观察者
-      const yMin = Math.max(-1.85, mu - 2.9 * sigma);
-      const yMax = E + Math.min(0.82, Math.max(0.42, 1.35 * sigma));
+      // 在相机空间给两端留出渐隐的余量，不改变均值、标准差和 P95 的投影。
+      const below = (vh * 0.94 - oy) / scale;
+      const lowerLimit = -below / (cp + below * sp / 15.5);
+      const yMin = Math.max(mu - 4.2 * sigma, lowerLimit, -3.38);
+      const yMax = Math.min(mu + 4.2 * sigma, E + 1.52);
       const pdfWorld = 2.45 / Math.pow(Math.max(0.28, sigma), 0.56);
       const N = 92;
 
-      const topAxis = project3D(0, yMax + 0.08, 0, ox, oy, scale, cy, sy, cp, sp);
+      const topAxis = project3D(0, E + Math.min(0.90, Math.max(0.50, 1.35 * sigma + 0.08)), 0, ox, oy, scale, cy, sy, cp, sp);
       const botAxis = project3D(0, -A * 1.42, 0, ox, oy, scale, cy, sy, cp, sp);
       c2d.strokeStyle = "rgba(200, 218, 244, 0.22)";
       c2d.lineWidth = 1;
@@ -339,10 +344,25 @@
       };
       const axisPt = (yv) => project3D(0, yv, 0, ox, oy, scale, cy, sy, cp, sp);
 
+      // 同一端的描边与填色共用透明度曲线，在外端平滑衰减至零。
+      function tailPaint(rgb, alpha, outer, inner) {
+        const grad = c2d.createLinearGradient(0, axisPt(outer).py, 0, axisPt(inner).py);
+        for (let i = 0; i <= 10; ++i) {
+          const t = i / 10;
+          const opacity = alpha * t * t * (3 - 2 * t);
+          grad.addColorStop(t, "rgba(" + rgb + "," + opacity + ")");
+        }
+        return grad;
+      }
+      const low = Math.max(mu - 2.1 * sigma, Math.min(-1.30, mu + (yMin - mu) * 0.30));
+      const high = E + Math.min(0.25, 0.55 * sigma);
+      const lowerPaint = (rgb, alpha) => tailPaint(rgb, alpha, yMin, low);
+      const upperPaint = (rgb, alpha) => tailPaint(rgb, alpha, yMax, high);
+
       // (a) 95% 银蓝钟形填充
       const p95Base = axisPt(E);
       const p95Tip = bellPt(E);
-      c2d.fillStyle = "rgba(150, 180, 224, 0.14)";
+      c2d.fillStyle = lowerPaint("150, 180, 224", 0.14);
       c2d.beginPath();
       const pStart = axisPt(yMin);
       c2d.moveTo(pStart.px, pStart.py);
@@ -355,7 +375,7 @@
       c2d.fill();
 
       // (b) Top 5% 稀缺尾部耀金积分区
-      c2d.fillStyle = "rgba(255, 212, 122, 0.56)";
+      c2d.fillStyle = upperPaint("255, 212, 122", 0.56);
       c2d.beginPath();
       c2d.moveTo(p95Base.px, p95Base.py);
       c2d.lineTo(p95Tip.px, p95Tip.py);
@@ -369,7 +389,7 @@
       c2d.fill();
 
       // (c) 95% 银蓝轮廓线
-      c2d.strokeStyle = "rgba(202, 220, 246, 0.84)";
+      c2d.strokeStyle = lowerPaint("202, 220, 246", 0.84);
       c2d.lineWidth = 1.7;
       c2d.beginPath();
       for (let i = 0; i <= N; i++) {
@@ -385,10 +405,10 @@
         const p = bellPt(E + (i / 44) * (yMax - E));
         c2d.lineTo(p.px, p.py);
       }
-      c2d.strokeStyle = "rgba(255, 212, 122, 0.28)";
+      c2d.strokeStyle = upperPaint("255, 212, 122", 0.28);
       c2d.lineWidth = 6.5;
       c2d.stroke();
-      c2d.strokeStyle = "#ffe099";
+      c2d.strokeStyle = upperPaint("255, 224, 153", 1);
       c2d.lineWidth = 2.6;
       c2d.stroke();
 
