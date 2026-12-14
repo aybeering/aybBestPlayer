@@ -6,12 +6,12 @@
   <title>Cycle · P95</title>
   <style>
     * { box-sizing: border-box }
-    body { margin: 0; overflow: hidden; background: #040812; color: #cae4fc }
+    body { margin: 0; overflow: hidden; background: #01030b; color: #cae4fc }
     canvas { display: block; width: 100%; height: 100%; position: fixed; inset: 0; touch-action: none; cursor: grab }
     canvas:active { cursor: grabbing }
     button {
       position: fixed; right: max(16px, env(safe-area-inset-right)); bottom: max(16px, env(safe-area-inset-bottom));
-      color: #acc7dd; background: none; border: none; padding: 0; width: 44px; height: 44px;
+      color: #90a9c6; background: none; border: none; padding: 0; width: 44px; height: 44px;
       border-radius: 50%; cursor: pointer; transition: color 0.2s;
     }
     button:hover, button:focus-visible { color: #fff3d6 }
@@ -21,10 +21,14 @@
     button span:nth-child(3) { height: 21px }
     button span:nth-child(4) { height: 12px }
     button[aria-pressed="false"]::after { position: absolute; content: ""; width: 27px; height: 1.3px; background: currentColor; left: 9px; top: 22px; transform: rotate(-46deg); box-shadow: 0 -2px 1px #060d17 }
+    button[aria-pressed="true"] span { animation: pulse 1.1s ease-in-out infinite alternate }
+    button span:nth-child(even) { animation-delay: -0.6s }
+    button span:nth-child(3) { animation-delay: -0.25s }
+    @keyframes pulse { from { transform: scaleY(.46) } to { transform: scaleY(1) } }
   </style>
 </head>
 <body>
-  <canvas id="scene" role="img" aria-label="历史的周期。钟形曲线的前 95% 沿蓝色螺旋起伏，越接近第 95 百分位，起伏越小。金色右尾占 5%，沿中轴直行。可拖动旋转视角。"></canvas>
+  <canvas id="scene" role="img" aria-label="星尘里的历史周期。每一百颗粒子中，九十五颗在蓝色螺旋里循环，五颗沿金色星流逸出。两组持续随机交换，间歇聚为正态分布。拖动可环绕观察。"></canvas>
   <audio id="music" loop autoplay preload="auto" src="./output/golden_settlement_mojito_sunset_loop.wav"></audio>
   <button id="sound" type="button" aria-pressed="false" aria-label="播放音乐" title="播放音乐"><span></span><span></span><span></span><span></span><span></span></button>
   <script>
@@ -58,36 +62,77 @@
     });
     playMusic();
 
-    const tau = 2 * Math.PI;
+    const tau = Math.PI * 2;
+    const random = Math.random;
+    const clamp = (x, lo, hi) => Math.min(hi, Math.max(lo, x));
+    const smooth = x => x * x * (3 - 2 * x);
+    const fraction = x => x - Math.floor(x);
+    const normal = () => Math.sqrt(-2 * Math.log(1 - random())) * Math.cos(tau * random());
+    const count = matchMedia("(max-width: 650px)").matches ? 8000 : 18000;
+    const boundCount = count * 19 / 20;
     const q95 = 1.6448536269514722;
-    const clamp = (x, lower, upper) => Math.max(lower, Math.min(upper, x));
-    const bell = z => Math.exp(-0.5 * z * z);
-    const blue = "152,210,255";
-    const gold = "255,190,95";
-    let w, h, unit, originX, originY, portrait, background;
+
+    // Invert the normal CDF at the midpoint of each equal-probability slot.
+    // A single forward integration builds all ranks, including both tails.
+    function normalRanks(n) {
+      const ranks = new Float64Array(n);
+      const step = 0.0002;
+      let z = -6.5, mass = 0, density = 0;
+      for (let k = 0; k < n / 2; k++) {
+        const quantile = (k + 0.5) / n;
+        while (mass < quantile) {
+          density = Math.exp(-0.5 * (z + step / 2) ** 2) / Math.sqrt(tau);
+          mass += step * density;
+          z += step;
+        }
+        ranks[k] = z - (mass - quantile) / density;
+        ranks[n - 1 - k] = -ranks[k];
+      }
+      return ranks;
+    }
+
+    const ranks = normalRanks(count);
+    // A slot describes a moving orbit. A particle keeps its identity, light and
+    // pulse when it trades that orbit for another one.
+    const slots = Array.from(ranks, (z, id) => {
+      const escaping = z > q95;
+      const dust = random();
+      const scatter = dust < 0.14 ? 4.2 : dust < 0.41 ? 0.53 : 0.052;
+      const luminosity = random() ** 5;
+      const size = 2.08 + 3.52 * luminosity + 3.7 * luminosity ** 12;
+      const tone = random();
+      return {
+        z, escaping,
+        radialScale: escaping ? 0 : Math.pow((q95 - z) / q95, 0.089),
+        bellHeight: Math.exp(-0.5 * z * z) * (1 - 0.90 * random() ** 3),
+        particle: { id, size, luminosity, tone, pulse: tau * random(), frequency: 0.6 + 2.6 * random() },
+        start: random(), rate: (0.45 + 1.38 * random() ** 2) / (escaping ? 10 : 34),
+        phase: tau * random(), shake: tau * random(), band: Math.floor(random() * 4),
+        sway: normal() * scatter, spread: normal() * scatter, drift: normal() * scatter,
+        fuzz: normal(), dust, busy: false,
+        x: 0, y: 0, depth: 1, opacity: 0
+      };
+    });
+
+    let w, h, unit, portrait, background, particleScale;
+    let turn = 0, elevation = 0, dragging = null;
     function resize() {
-      w = canvas.clientWidth;
-      h = canvas.clientHeight;
-      const dpr = Math.min(devicePixelRatio, 2, Math.max(1, Math.sqrt(4100000 / (w * h))));
+      w = Math.max(1, canvas.clientWidth);
+      h = Math.max(1, canvas.clientHeight);
+      const dpr = Math.min(devicePixelRatio, 2, Math.max(1, Math.sqrt(4500000 / (w * h))));
       canvas.width = Math.round(w * dpr);
       canvas.height = Math.round(h * dpr);
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      portrait = clamp((1.2 - w / h) / 0.72, 0, 1);
-      unit = Math.min(w / (9.6 - 2.2 * portrait), h / 5.9);
-      originX = w * 0.5 + unit * 0.94;
-      originY = h * (0.56 - 0.025 * portrait);
-      background = ctx.createRadialGradient(w * 0.44, h * 0.5, 0, w * 0.48, h * 0.5, Math.hypot(w, h) * 0.6);
-      background.addColorStop(0, "#101f35");
-      background.addColorStop(0.54, "#081323");
-      background.addColorStop(1, "#030712");
+      portrait = clamp((1.20 - w / h) / 0.75, 0, 1);
+      unit = Math.min(w / (9.6 - 4.92 * portrait), h / 6.4);
+      particleScale = clamp(Math.sqrt(w * h / count) / 7.8, 0.68, 1.45);
+      background = ctx.createRadialGradient(w * 0.49, h * 0.52, 0, w * 0.5, h * 0.5, Math.hypot(w, h) * 0.60);
+      background.addColorStop(0, "#071124");
+      background.addColorStop(0.52, "#040918");
+      background.addColorStop(1, "#01030b");
     }
     resize();
-    window.addEventListener("resize", () => {
-      resize();
-      draw((performance.now() - start) / 1000);
-    });
-
-    let turn = 0, elevation = 0, dragging = null;
+    window.addEventListener("resize", resize);
     canvas.addEventListener("pointerdown", event => {
       if (event.button !== 0 || !event.isPrimary) return;
       dragging = { x: event.clientX, y: event.clientY };
@@ -96,311 +141,218 @@
     canvas.addEventListener("pointermove", event => {
       if (!dragging || !canvas.hasPointerCapture(event.pointerId)) return;
       turn += (event.clientX - dragging.x) * tau / w;
-      elevation = clamp(elevation + (event.clientY - dragging.y) * 3 / h, -1.25, 1.25);
+      elevation = clamp(elevation + (event.clientY - dragging.y) * 2.1 / h, -1.12, 0.75);
       dragging = { x: event.clientX, y: event.clientY };
     });
     canvas.addEventListener("lostpointercapture", () => { dragging = null; });
 
-    function glow(x, y, radius, color, opacity) {
-      const grad = ctx.createRadialGradient(x, y, 0, x, y, radius);
-      grad.addColorStop(0, 'rgba(' + color + ',' + opacity + ')');
-      grad.addColorStop(0.24, 'rgba(' + color + ',' + opacity * 0.45 + ')');
-      grad.addColorStop(1, 'rgba(' + color + ',0)');
-      ctx.fillStyle = grad;
-      ctx.fillRect(x - radius, y - radius, radius * 2, radius * 2);
+    // Cache small radial light profiles; no persistent lines or trails are drawn.
+    function lightProfile(color, core, diffuse = false) {
+      const sprite = document.createElement("canvas");
+      const size = diffuse ? 256 : 48;
+      sprite.width = sprite.height = size;
+      const g = sprite.getContext("2d");
+      const r = size / 2;
+      const grad = g.createRadialGradient(r, r, 0, r, r, r);
+      if (diffuse) {
+        grad.addColorStop(0, color);
+        grad.addColorStop(0.4, color + "68");
+      } else {
+        grad.addColorStop(0, core);
+        grad.addColorStop(0.12, core + "f0");
+        grad.addColorStop(0.2, color + "c8");
+        grad.addColorStop(0.33, color + "45");
+        grad.addColorStop(0.57, color + "13");
+      }
+      grad.addColorStop(1, color + "00");
+      g.fillStyle = grad;
+      g.fillRect(0, 0, size, size);
+      return sprite;
     }
-    function point(x, y, radius, color) {
-      glow(x, y, radius * 6, color, 0.31);
-      glow(x, y, radius * 2.2, color, 0.82);
-      ctx.fillStyle = "#fffdf6";
-      ctx.beginPath();
-      ctx.arc(x, y, radius, 0, tau);
-      ctx.fill();
-    }
-    function line(x, y, endX, endY, color, width = 1) {
-      ctx.beginPath();
-      ctx.moveTo(x, y);
-      ctx.lineTo(endX, endY);
-      ctx.strokeStyle = color;
-      ctx.lineWidth = width;
-      ctx.stroke();
-    }
-    // Midpoints of 20 equal-probability intervals, Φ⁻¹((i + 0.5)/20).
-    const ranks = [
-      -1.959964, -1.439531, -1.150349, -0.934589, -0.755415,
-      -0.597760, -0.453762, -0.318639, -0.189118, -0.062707,
-       0.062707,  0.189118,  0.318639,  0.453762,  0.597760,
-       0.755415,  0.934589,  1.150349,  1.439531,  1.959964
-    ];
-    const radii = ranks.map(z => Math.max(0, q95 - z));
-    const pitch = 5.2;
-    const smooth = x => x * x * (3 - 2 * x);
+    const ice = lightProfile("#4fafff", "#daefff");
+    const mist = lightProfile("#7974fc", "#c0c9ff");
+    const cyan = lightProfile("#49dfed", "#d6ffff");
+    const sun = lightProfile("#ff9b36", "#fff0bc");
+    const opal = lightProfile("#7e98ff", "#fcf7ff");
+    const white = lightProfile("#ffe8cb", "#ffffff");
+    const nebula = lightProfile("#1656c7", null, true);
+    const violet = lightProfile("#693fc2", null, true);
+    const amber = lightProfile("#f88824", null, true);
 
-    // The drawing plane is the unrolled cross-section at u = 0.
-    // X = σ(t)(Z − q95) has P95 = 0. Wrap only X < 0 around the time axis.
-    function spread(phase) {
-      return 0.86 + 0.098 * Math.sin(phase) + 0.032 * Math.sin(2 * phase + 0.8);
+    function stamp(sprite, x, y, radius, alpha) {
+      ctx.globalAlpha = Math.min(1, alpha);
+      ctx.drawImage(sprite, x - radius, y - radius, radius * 2, radius * 2);
     }
 
-    function camera(seconds, phase) {
-      const orbit = tau * seconds / 20 + turn;
-      const yaw = clamp(0.84 + 0.31 * Math.sin(orbit + 0.12) + elevation, -1.34, 1.34);
-      const tilt = -0.30 - 0.80 * portrait + 0.08 * Math.sin(orbit + 0.38);
+    const exchanges = [];
+    const exchangeRate = (count - boundCount) / 12;
+    let nextTrade = 0;
+    function startTrade(time) {
+      const a = slots[Math.floor(random() * boundCount)];
+      const b = slots[boundCount + Math.floor(random() * (count - boundCount))];
+      const duration = 1.25 + 1.6 * random();
+      // Only trade between uninterrupted stretches of both paths.
+      if (a.busy || b.busy || fraction(a.start + time * a.rate) + duration * a.rate >= 0.98 ||
+          fraction(b.start + time * b.rate) + duration * b.rate >= 0.98) return;
+      a.busy = b.busy = true;
+      exchanges.push({ a, b, time, duration, bend: normal() * 0.31 });
+    }
+    function updateTrades(time) {
+      for (let i = exchanges.length - 1; i >= 0; i--) {
+        const trade = exchanges[i];
+        if (time < trade.time + trade.duration) continue;
+        const { a, b } = trade;
+        [a.particle, b.particle] = [b.particle, a.particle];
+        a.busy = b.busy = false;
+        exchanges[i] = exchanges[exchanges.length - 1];
+        exchanges.pop();
+      }
+      while (nextTrade <= time) {
+        startTrade(nextTrade);
+        nextTrade += (0.42 + 1.16 * random()) / exchangeRate;
+      }
+    }
+
+    function placeParticles(t) {
+      const orbit = tau * t / 26 + turn + 1.33;
+      const yaw = clamp(0.91 + 0.21 * Math.sin(orbit * 0.77 + 0.24) + elevation, -1.2, 1.24);
       const cy = Math.cos(yaw), sy = Math.sin(yaw);
-      const rayLength = Math.min((w - originX) / Math.cos(tilt), originY / -Math.sin(tilt));
-      function sample(u) {
-        const theta = u * tau / pitch + phase;
-        const angle = theta + orbit + 0.07 * Math.sin(2 * theta + 0.28);
-        const sigma = spread(theta);
-        return { u, y: sigma * Math.sin(angle), z: sigma * Math.cos(angle) };
-      }
-      function project(s, radius) {
-        const z = radius * s.z;
-        const depth = s.u * sy + z * cy;
-        const factor = unit * 25 / (25 + depth);
-        return { x: (s.u * cy - z * sy) * factor, y: -s.y * radius * factor, depth };
-      }
-      return { tilt, sample, project, rayLength };
-    }
+      const tilt = -0.35 - 0.71 * portrait + 0.094 * Math.sin(orbit * 0.83);
+      const ct = Math.cos(tilt), st = Math.sin(tilt);
+      const centerX = w * 0.47 + unit * 0.14 * Math.sin(0.19 * t);
+      const centerY = h * 0.51 + unit * 0.115 * Math.cos(0.26 * t);
+      const angle = tilt - 0.32 + 0.09 * Math.sin(0.16 * t);
+      const dx = Math.cos(angle), dy = Math.sin(angle);
+      const reach = 1.12 * Math.min((w - centerX) / dx, -centerY / dy);
+      const sigma = 0.98 + 0.10 * Math.sin(t * 0.62);
+      const bellWidth = Math.min(unit * 0.98, w * 0.151) * sigma;
+      const bellHeight = unit * (2.3 + 0.42 * portrait) / sigma;
+      const bellCenter = w / 2 + 0.10 * unit * Math.sin(0.53 * t);
+      const bellTilt = 0.038 * unit * Math.sin(t * 0.7);
+      const pulse = Math.cos(tau * (t - 12) / 24);
+      const gather = clamp((pulse - 0.32) / 0.60, 0, 1);
+      const twist = 0.22 * Math.sin(t * 0.27);
+      const phaseShift = 0.23 * Math.sin(0.41 * t);
+      const gate = phaseShift + orbit + 0.095 * Math.sin(2 * phaseShift + 0.4) + twist;
+      const radiusAtGate = 1.33 + 0.16 * Math.sin(phaseShift) + 0.083 * Math.cos(2 * phaseShift);
+      const gateZ = radiusAtGate * Math.cos(gate);
+      const gateY = radiusAtGate * Math.sin(gate);
+      const gateScale = unit * 19 / (19 + gateZ * cy);
+      const startX = (-ct * gateZ * sy + st * gateY) * gateScale;
+      const startY = (-st * gateZ * sy - ct * gateY) * gateScale;
+      stamp(nebula, centerX, centerY, unit * 3.4, 0.10);
+      stamp(violet, centerX - 2.0 * unit * Math.cos(tilt), centerY - 2.0 * unit * Math.sin(tilt), unit * 2.6, 0.12);
+      stamp(amber, centerX + startX, centerY + startY, unit * 0.95, 0.092 * (1 - gather));
 
-    function drawHistory(view) {
-      ctx.save();
-      ctx.rotate(view.tilt);
-      ctx.globalCompositeOperation = "lighter";
-      const steps = 28;
-      const span = 16;
-      const samples = Array.from({ length: 2 * span * steps + 1 }, (_, i) => view.sample(i / steps - span));
-      // Feather distant turns in space so no cut edges enter the frame during rotation.
-      const bands = [-16, -14, -12, -10, -8, 6, 8, 10, 12, 14, 16];
-      const fades = [0.025, 0.14, 0.42, 0.75, 1, 0.75, 0.46, 0.22, 0.09, 0.025];
-      ctx.lineWidth = 0.76;
-      for (let i = 0; i < radii.length - 1; i++) {
-        for (let j = 0; j < 3; j++) {
-          const radius = radii[i] + (radii[i + 1] - radii[i]) * j / 3;
-          const opacity = 0.022 + 0.25 * Math.exp(-1.5 * (radius - q95) ** 2);
-          ctx.strokeStyle = 'rgba(87,158,247,' + opacity + ')';
-          for (let k = 0; k < fades.length; k++) {
-            ctx.globalAlpha = fades[k];
-            ctx.beginPath();
-            const last = (bands[k + 1] + span) * steps;
-            for (let n = (bands[k] + span) * steps; n <= last; n++) {
-              const p = view.project(samples[n], radius);
-              ctx.lineTo(p.x, p.y);
-            }
-            ctx.stroke();
-          }
-        }
-      }
-      // The brightest strand follows the median. Near turns catch more light.
-      const spine = samples.map(s => view.project(s, q95));
-      for (let i = 0; i < spine.length - 1; i += 5) {
-        const p = spine[i];
-        const fade = clamp(0.6 - p.depth * 0.1, 0.13, 0.97);
-        ctx.globalAlpha = smooth(clamp((span - Math.abs(samples[i].u)) / 7, 0, 1));
-        ctx.beginPath();
-        ctx.moveTo(p.x, p.y);
-        for (let j = i + 1; j <= Math.min(i + 5, spine.length - 1); j++) {
-          ctx.lineTo(spine[j].x, spine[j].y);
-        }
-        ctx.lineWidth = 6;
-        ctx.strokeStyle = 'rgba(54,150,255,' + (fade * 0.13) + ')';
-        ctx.stroke();
-        ctx.lineWidth = 1.5;
-        ctx.strokeStyle = 'rgba(161,221,255,' + fade + ')';
-        ctx.stroke();
-      }
-      ctx.restore();
-      ctx.save();
-      ctx.translate(-unit * 1.15, -unit * 0.64);
-      ctx.scale(1.4, 1);
-      glow(0, 0, unit * 2.6, "6,16,30", 0.85);
-      ctx.restore();
-
-      ctx.save();
-      ctx.rotate(view.tilt);
-      line(-Math.hypot(w, h), 0, 0, 0, "rgba(146,183,214,0.16)", 0.8);
-      const ray = ctx.createLinearGradient(0, 0, view.rayLength, 0);
-      ray.addColorStop(0, "#fff5d6");
-      ray.addColorStop(0.62, "#ffcb78");
-      ray.addColorStop(1, "rgba(255,161,58,0.28)");
-      ctx.shadowColor = "#ffa237";
-      ctx.shadowBlur = 12;
-      line(0, 0, view.rayLength, 0, ray, 2.0);
-      ctx.restore();
-    }
-
-    function drawRanks(view, seconds, scale, height) {
-      const age = (seconds + 0.55) % 10;
-      const fall = smooth(clamp((age - 0.6) / 1.3, 0, 1));
-      const release = smooth(clamp((age - 1.9) / 1.55, 0, 1));
-      const travel = clamp((age - 3.45) / 6.55, 0, 1);
-      const cos = Math.cos(view.tilt), sin = Math.sin(view.tilt);
-      ctx.save();
-      ctx.globalAlpha = clamp(Math.min(age, 10 - age) / 0.5, 0, 1);
-      for (let i = 0; i < ranks.length; i++) {
-        const z = ranks[i];
-        const baseX = scale * (z - q95);
-        const baseY = -height * bell(z) * (1 - fall);
-        const free = z > q95;
-        const u = travel * pitch * (1.44 + 0.41 * Math.sin(i * 2.4));
-        const p = free
-          ? { x: view.rayLength * travel, y: 0 }
-          : view.project(view.sample(u), radii[i]);
-        const x = baseX + (cos * p.x - sin * p.y - baseX) * release;
-        const y = baseY + (sin * p.x + cos * p.y - baseY) * release;
-        if (travel > 0) {
-          // Trace the actual strand behind each moving sample, with zero winding for the gold tail.
-          ctx.save();
-          ctx.rotate(view.tilt);
-          const tailLength = Math.min(free ? 1 : 0.52, u);
-          const tail = free
-            ? { x: Math.max(0, p.x - unit), y: 0 }
-            : view.project(view.sample(u - tailLength), radii[i]);
-          const tint = free ? gold : blue;
-          const streak = ctx.createLinearGradient(tail.x, tail.y, p.x, p.y);
-          streak.addColorStop(0, 'rgba(' + tint + ',0)');
-          streak.addColorStop(1, 'rgba(' + tint + ',0.85)');
-          ctx.strokeStyle = streak;
-          ctx.lineWidth = free ? 2.5 : 1.1;
-          ctx.beginPath();
-          ctx.moveTo(tail.x, tail.y);
-          if (!free) {
-            for (let j = 1; j < 16; j++) {
-              const previous = view.project(view.sample(u - tailLength * (1 - j / 16)), radii[i]);
-              ctx.lineTo(previous.x, previous.y);
-            }
-          }
-          ctx.lineTo(p.x, p.y);
-          ctx.stroke();
-          ctx.restore();
-        }
-        if (free) {
-          glow(x, y, 36, gold, 0.35);
-          point(x, y, 3.4, gold);
+      for (const s of slots) {
+        const progress = fraction(s.start + t * s.rate);
+        const wave = Math.sin(s.phase + t * (0.38 + s.rate * 7));
+        const ripple = Math.cos(s.shake + t * 0.42);
+        let x, y, depth, opacity;
+        if (s.escaping) {
+          // The upper tail leaves along an open, accelerating jet without periodic winding.
+          const distance = progress * (0.60 + 0.40 * progress);
+          const run = distance * reach;
+          const opening = distance * (1 - distance);
+          const plume = unit * (0.061 + distance * 0.34) *
+            (0.47 * s.sway + 0.19 * s.fuzz + 0.23 * wave + 0.36 * (s.z - 2.06));
+          const curl = unit * opening * (1.6 + 0.38 * Math.sin(s.band * 1.57 + distance * 7 + t * 0.33));
+          x = centerX + (1 - distance) * startX + dx * run - dy * (plume + curl);
+          y = centerY + (1 - distance) * startY + dy * run + dx * (plume + curl);
+          depth = 0.92 + 0.22 * distance;
+          opacity = 0.8 * smooth(clamp(progress * 9, 0, 1)) * smooth(clamp((1 - progress) * 9, 0, 1));
         } else {
-          point(x, y, clamp(unit * 0.016, 1.25, 2.6), blue);
+          const u = (progress - 0.5) * 16;
+          const phase = tau * u / 5.6 + phaseShift;
+          const theta = phase + orbit + 0.095 * Math.sin(2 * phase + 0.4) + twist;
+          const filament = s.band * tau / 4 + 1.3 * phase - t * 0.34;
+          const spread = 0.82 + 0.5 * Math.sin(phase + t * 0.34);
+          const radius = (1.33 + 0.16 * Math.sin(phase) + 0.083 * Math.cos(2 * phase)) *
+            s.radialScale + spread * (0.31 * s.sway + 0.192 * Math.cos(filament));
+          const thetaJitter = 0.2 * s.spread + 0.138 * Math.sin(filament) + 0.022 * wave;
+          const transverse = radius * Math.sin(theta + thetaJitter) + 0.016 * ripple;
+          const normalZ = radius * Math.cos(theta + thetaJitter);
+          const axial = u + 0.21 * s.drift;
+          const z = axial * sy + normalZ * cy;
+          depth = 19 / Math.max(6, 19 + z);
+          const along = (axial * cy - normalZ * sy) * depth * unit;
+          const across = -transverse * depth * unit;
+          x = centerX + ct * along - st * across;
+          y = centerY + st * along + ct * across;
+          const edge = smooth(clamp((8 - Math.abs(u)) / 2.2, 0, 1));
+          opacity = edge * clamp(0.76 - z * 0.07, 0.29, 1);
         }
-      }
-      ctx.restore();
-    }
-    function drawDistribution(phase, seconds, view) {
-      const sigma = spread(phase);
-      const scale = unit * sigma;
-      const height = unit * (1.62 + 0.4 * portrait) / sigma;
-      const middle = -q95 * scale;
-      const threshold = -height * bell(q95);
-      const left = middle - 4.5 * scale;
-      const right = middle + 4.5 * scale;
-      function trace(a, b, fraction = 1) {
-        ctx.beginPath();
-        for (let i = 0; i <= 160; i++) {
-          const z = a + (b - a) * i / 160;
-          ctx.lineTo(middle + scale * z, -height * bell(z) * fraction);
+        // The same ranks periodically gather into a Gaussian profile, then disperse.
+        if (gather > 0 && s.dust >= 0.07) {
+          const mix = smooth(clamp(gather + 0.10 * Math.sin(s.phase) * gather * (1 - gather), 0, 1));
+          const bellX = bellCenter + s.z * bellWidth;
+          const bellY = h * 0.54 + bellHeight * (0.39 - s.bellHeight)
+            + unit * (0.076 * s.fuzz + 0.035 * wave + 0.028 * ripple) + s.z * bellTilt;
+          x += mix * (bellX - x);
+          y += mix * (bellY - y);
+          depth += mix * (1 - depth);
+          // As the phase wraps, fade any residual displacement before it can jump.
+          const edge = smooth(clamp(14 * Math.min(progress, 1 - progress), 0, 1));
+          opacity += mix * (0.57 * (edge + (1 - edge) * mix ** 12) - opacity);
         }
+        s.x = x;
+        s.y = y;
+        s.depth = depth;
+        s.opacity = opacity;
       }
-      const veil = ctx.createLinearGradient(0, -height, 0, 0);
-      veil.addColorStop(0, "rgba(157,218,255,.53)");
-      veil.addColorStop(0.65, "rgba(73,152,231,.29)");
-      veil.addColorStop(1, "rgba(60,125,208,.04)");
-      trace(-4.5, q95);
-      ctx.lineTo(0, 0);
-      ctx.lineTo(left, 0);
-      ctx.closePath();
-      ctx.fillStyle = veil;
-      ctx.fill();
-      ctx.strokeStyle = "rgba(177,218,255,.28)";
-      ctx.lineWidth = 0.78;
-      for (let i = 1; i < 24; i++) {
-        trace(-4.5, q95, i / 24);
-        ctx.stroke();
-      }
-      const horizontal = ctx.createLinearGradient(left, 0, right, 0);
-      horizontal.addColorStop(0, "rgba(178,220,248,0)");
-      horizontal.addColorStop(.38, "#ccedff");
-      horizontal.addColorStop(.72, "#d7efff");
-      horizontal.addColorStop(1, "rgba(255,214,145,0)");
-      line(left, 0, right, 0, horizontal, 0.85);
-      ctx.setLineDash([2, 5]);
-      line(middle, 0, middle, -height, "rgba(187,224,255,.62)");
-      ctx.setLineDash([]);
-      trace(-4.5, q95);
-      ctx.shadowBlur = 16;
-      ctx.shadowColor = "#65b7ff";
-      ctx.strokeStyle = horizontal;
-      ctx.lineWidth = 2;
-      ctx.stroke();
-      ctx.shadowBlur = 0;
-      trace(q95, 4.5);
-      ctx.lineTo(right, 0);
-      ctx.lineTo(0, 0);
-      ctx.closePath();
-      const tail = ctx.createLinearGradient(0, threshold, 0, 0);
-      tail.addColorStop(0, "rgba(255,226,155,.94)");
-      tail.addColorStop(1, "rgba(255,167,58,.33)");
-      ctx.fillStyle = tail;
-      ctx.fill();
-      const luminous = ctx.createLinearGradient(0, 0, right, 0);
-      luminous.addColorStop(0, "#fff2c0");
-      luminous.addColorStop(0.4, "#ffbd58");
-      luminous.addColorStop(0.88, "rgba(255,178,56,0)");
-      for (let k = 1; k < 12; k++) {
-        trace(q95, 4.5, k / 12);
-        ctx.strokeStyle = "rgba(255,223,155,0.51)";
-        ctx.lineWidth = 0.66;
-        ctx.stroke();
-      }
-      trace(q95, 4.5);
-      ctx.strokeStyle = luminous;
-      ctx.lineWidth = 2.1;
-      ctx.stroke();
-      line(0, threshold, 0, 0, "#ffe6b2", 1.45);
-      glow(middle, -height, 16, blue, 0.28);
-      glow(0, threshold, 14, gold, 0.34);
-      glow(0, 0, 18, gold, 0.42);
-      ctx.beginPath();
-      ctx.arc(0, 0, 3.8, 0, tau);
-      ctx.strokeStyle = "#ffeac1";
-      ctx.lineWidth = 1.3;
-      ctx.stroke();
-      drawRanks(view, seconds, scale, height);
-      const size = clamp(unit * 0.175, 15, 29);
-      ctx.textAlign = "center";
-      ctx.font = 'italic ' + size + 'px "Times New Roman",serif';
-      ctx.shadowColor = "#020714";
-      ctx.shadowBlur = 8;
-      glow(middle, size, size * 2, "4,12,24", 0.95);
-      glow(scale * 0.74, size, size * 1.65, "4,12,24", 0.95);
-      ctx.fillStyle = "#d3ebff";
-      ctx.fillText("95%", middle, 1.47 * size);
-      ctx.fillStyle = "#ffda8a";
-      ctx.fillText("5%", scale * 0.74, 1.47 * size);
-      glow(size * 0.45, threshold - 1.44 * size, size * 1.3, "4,12,24", 0.85);
-      line(0, threshold - 5, 0, threshold - 0.93 * size, "rgba(255,217,143,0.55)", 0.8);
-      ctx.fillStyle = "#ffe2a6";
-      ctx.font = 'italic ' + size * 0.91 + 'px "Times New Roman",serif';
-      ctx.fillText("P", size * 0.17, threshold - size * 1.12);
-      ctx.font = size * 0.57 + 'px "Times New Roman",serif';
-      ctx.fillText("95", size * 0.79, threshold - size * 0.92);
-      ctx.shadowBlur = 0;
     }
-    function draw(seconds) {
+
+    function paint(particle, x, y, depth, opacity, escaped, time, changing) {
+      if (x < -20 || x > w + 20 || y < -20 || y > h + 20 || opacity < 0.005) return;
+      const { luminosity, tone, pulse, frequency } = particle;
+      const flicker = 0.79 + 0.21 * Math.sin(time * frequency + pulse);
+      const cool = tone < 0.21 ? mist : tone > 0.89 ? cyan : tone > 0.67 ? opal : ice;
+      const sprite = escaped ? sun : cool;
+      const radius = particleScale * depth * particle.size * (escaped ? 1.27 : 1);
+      const light = opacity * flicker * (0.47 + 0.55 * luminosity);
+      stamp(sprite, x, y, radius, light);
+      if (luminosity > 0.82 || escaped) {
+        stamp(sprite, x, y, radius * 3.8, light * (escaped ? 0.11 : 0.096));
+      }
+      if (luminosity > 0.56) {
+        stamp(escaped ? amber : tone < 0.3 ? violet : nebula, x, y, radius * 4.9, light * 0.035);
+      }
+      if (changing > 0) {
+        stamp(white, x, y, radius * 1.25, changing * light);
+        stamp(escaped ? amber : nebula, x, y, radius * 4.8, 0.12 * changing * light);
+      }
+    }
+
+    function draw(time) {
+      ctx.globalAlpha = 1;
+      ctx.globalCompositeOperation = "source-over";
       ctx.fillStyle = background;
       ctx.fillRect(0, 0, w, h);
-      ctx.lineJoin = "round";
-      ctx.save();
-      ctx.translate(originX, originY);
-      const phase = tau * seconds / 10;
-      const view = camera(seconds, phase);
-      drawHistory(view);
-      drawDistribution(phase, seconds, view);
-      ctx.restore();
+      ctx.globalCompositeOperation = "lighter";
+      updateTrades(time);
+      placeParticles(time);
+      for (const s of slots) {
+        if (!s.busy) paint(s.particle, s.x, s.y, s.depth, s.opacity, s.escaping, time, 0);
+      }
+      for (const trade of exchanges) {
+        const { a, b } = trade;
+        const mix = smooth(clamp((time - trade.time) / trade.duration, 0, 1));
+        const lift = 4 * mix * (1 - mix);
+        const x = (b.x - a.x) * mix;
+        const y = (b.y - a.y) * mix + unit * trade.bend * lift * lift;
+        const dz = (b.depth - a.depth) * mix;
+        const light = (b.opacity - a.opacity) * mix;
+        paint(a.particle, a.x + x, a.y + y, a.depth + dz, a.opacity + light, mix >= 0.5, time, lift);
+        paint(b.particle, b.x - x, b.y - y, b.depth - dz, b.opacity - light, mix < 0.5, time, lift);
+      }
     }
-    const start = performance.now();
-    let lastFrame = -Infinity;
+
+    let previous = performance.now(), elapsed = 0;
     function frame(now) {
-      if (now - lastFrame >= 1000 / 60 - 1) {
-        draw((now - start) / 1000);
-        lastFrame = now;
+      if (now - previous >= 1000 / 60 - 1) {
+        elapsed += Math.min(0.1, (now - previous) / 1000);
+        previous = now;
+        draw(elapsed);
       }
       requestAnimationFrame(frame);
     }
